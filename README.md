@@ -1,41 +1,64 @@
-# CordNotes — Discord User Notes with GitHub Login
+# CordNotes — Discord User Notes (Cloudflare Workers + D1)
 
-A web application where you sign in with **GitHub**, enter any **Discord User ID**, and keep private, searchable, timestamped notes on Discord users.
+A serverless web application running on **Cloudflare Workers + D1** where you sign in with **GitHub**, enter any **Discord User ID**, and keep private, searchable, timestamped notes on Discord users.
 
 ## Features
 
-- **GitHub OAuth Sign-In**: Real GitHub OAuth 2.0 login with `HttpOnly` session cookies and CSRF `state` verification.
-- **Per-User SQLite Storage**: Uses Node.js built-in `node:sqlite` (`DatabaseSync`) so every GitHub user has their own isolated Discord user targets and notes.
+- **GitHub OAuth Sign-In**: GitHub OAuth 2.0 login with `HttpOnly`, `SameSite=Lax`, `Secure` session cookies and Web Crypto HMAC-signed CSRF `state` verification.
+- **Cloudflare D1 Storage**: Serverless SQLite database (`DB` binding) with per-GitHub-user isolation (`owner_user_id` scoping on every query).
 - **Discord User ID Lookup & Snowflake Decoding**:
   - Accepts raw 17–20 digit Discord User IDs or pasted `<@123...>` mentions.
-  - Automatically decodes each Discord account's exact creation date from its Snowflake ID and generates a Discord default avatar fallback.
-  - Optionally resolves real Discord usernames, display names, and avatars when `DISCORD_BOT_TOKEN` is configured.
-- **Rich Note Management**: Add multiple timestamped notes per Discord user, pin important notes or users, assign custom aliases and `#tags`, search across IDs/aliases/tags/note text, and export all notes as JSON.
+  - Decodes each Discord account's exact creation timestamp from its Snowflake ID and generates a Discord default avatar fallback.
+  - Optionally resolves real Discord usernames, display names, and avatars when `DISCORD_BOT_TOKEN` is set.
+- **Rich Note Management**: Multiple timestamped notes per Discord user, pin notes/users, custom aliases and `#tags`, full-text search across IDs/aliases/tags/notes, and JSON export.
 
-## Quick Start
+## Local Development
 
-1. **Configure environment variables**
-   Copy `.env.example` to `.env`:
+1. Copy `.dev.vars.example` to `.dev.vars` (or use your existing `.env`):
    ```powershell
-   Copy-Item .env.example .env
+   Copy-Item .dev.vars.example .dev.vars
    ```
-   Fill in your GitHub OAuth App credentials:
-   - Go to **GitHub Settings → Developer settings → OAuth Apps → New OAuth App**
-   - **Homepage URL**: `http://localhost:3000`
-   - **Redirect URI** (formerly Authorization callback URL): `http://localhost:3000/auth/github/callback`
-   - Copy **Client ID** (`GITHUB_CLIENT_ID`) and generate a **Client Secret** (`GITHUB_CLIENT_SECRET`) into `.env`.
-   - Set `SESSION_SECRET` to a long random string.
-   - *(Optional)* Add `DISCORD_BOT_TOKEN` if you want automatic Discord username/avatar lookups.
-   - *(Optional)* Set `ENABLE_DEMO_LOGIN=true` in `.env` if you want to test locally before configuring GitHub OAuth.
+   Fill in `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `SESSION_SECRET`.
+   In your GitHub OAuth App **Redirect URIs**, include `http://localhost:5173/auth/github/callback` for local `cf dev`.
 
-2. **Install dependencies & start**
+2. Install dependencies, apply the D1 migration locally, and start the dev server:
    ```powershell
    npm install
-   npm start
+   npm run db:migrate:local
+   npm run dev
    ```
-   Then open `http://localhost:3000` in your browser.
 
-3. **Run tests**
+3. Run typecheck and Workers runtime tests:
    ```powershell
+   npm run typecheck
    npm test
    ```
+
+## Deploy to Your Cloudflare Domain & Auto-Deploy from GitHub
+
+1. **Authenticate `cf` CLI** (for manual deploy & D1/secret setup):
+   ```powershell
+   cf auth login
+   ```
+2. **Create & migrate your production D1 database**:
+   ```powershell
+   cf d1 create --name cordnotes-db
+   ```
+   Copy the returned database UUID, apply the schema migration, and set `D1_DATABASE_ID` (or put it in [cloudflare.config.ts](cloudflare.config.ts)):
+   ```powershell
+   cf d1 migrations apply --database-id <YOUR_D1_DATABASE_ID> --dir migrations
+   ```
+3. **Upload Worker secrets** (never commit secrets to Git):
+   ```powershell
+   npx wrangler secret put GITHUB_CLIENT_ID --name cordnotes
+   npx wrangler secret put GITHUB_CLIENT_SECRET --name cordnotes
+   npx wrangler secret put SESSION_SECRET --name cordnotes
+   # Optional:
+   npx wrangler secret put DISCORD_BOT_TOKEN --name cordnotes
+   ```
+4. **Attach your Cloudflare domain**:
+   - Deploy with `CUSTOM_DOMAIN=notes.yourdomain.com D1_DATABASE_ID=<YOUR_D1_DATABASE_ID> npm run deploy` (or add `"notes.yourdomain.com"` to `domains` in [cloudflare.config.ts](cloudflare.config.ts), or attach the Custom Domain in Cloudflare Dashboard → **Workers & Pages → cordnotes → Settings → Domains & Routes**).
+   - Add `https://notes.yourdomain.com/auth/github/callback` to **Redirect URIs** in your GitHub OAuth App.
+5. **Auto-deploy from GitHub (Workers Builds)**:
+   - Push this repo to GitHub (`git push -u origin main`).
+   - In Cloudflare Dashboard → **Workers & Pages → cordnotes → Settings → Builds**, connect your GitHub repository (`fireinakage/notetaker`) with build command `npm run build` and deploy command `npx cf deploy`.

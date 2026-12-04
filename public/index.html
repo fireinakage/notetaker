@@ -36,16 +36,16 @@
 
       <section id="oauth-setup-guide" class="setup-guide hidden">
         <h2>GitHub OAuth Setup Required</h2>
-        <p>Add your GitHub OAuth App credentials in a <code>.env</code> file (copied from <code>.env.example</code>):</p>
+        <p>Add your GitHub OAuth App credentials in <code>.dev.vars</code> (for local <code>cf dev</code>) or as Cloudflare Worker secrets:</p>
         <ol>
           <li>Open <a href="https://github.com/settings/developers" target="_blank" rel="noopener noreferrer">GitHub Developer Settings</a> → <strong>OAuth Apps</strong> → <strong>New OAuth App</strong>.</li>
           <li>Under <strong>Redirect URIs</strong> (formerly Authorization callback URL), add:
             <div class="copy-row">
-              <code id="callback-url-code">http://localhost:3000/auth/github/callback</code>
+              <code id="callback-url-code">https://your-domain/auth/github/callback</code>
               <button id="copy-callback-btn" type="button" class="btn btn-xs">Copy</button>
             </div>
           </li>
-          <li>Put <code>GITHUB_CLIENT_ID</code> and <code>GITHUB_CLIENT_SECRET</code> in <code>.env</code> and restart the server.</li>
+          <li>Set <code>GITHUB_CLIENT_ID</code>, <code>GITHUB_CLIENT_SECRET</code>, and <code>SESSION_SECRET</code> in <code>.dev.vars</code> or Worker Secrets, then refresh.</li>
         </ol>
       </section>
     </div>

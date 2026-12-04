@@ -1,0 +1,14 @@
+# GitHub OAuth App credentials (for local `cf dev`)
+# Create one at: https://github.com/settings/developers -> OAuth Apps -> New OAuth App
+# Redirect URI: http://localhost:5173/auth/github/callback
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+
+# Random secret used to sign OAuth state cookies
+SESSION_SECRET=change-me-to-a-long-random-secret
+
+# Optional: Discord Bot Token to fetch usernames & avatars from Discord User IDs
+DISCORD_BOT_TOKEN=
+
+# Optional: Set to "true" to show a local demo sign-in button when testing without GitHub OAuth keys
+ENABLE_DEMO_LOGIN=false

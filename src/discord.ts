@@ -1,47 +1,60 @@
 const DISCORD_EPOCH = 1420070400000n;
 const MAX_UINT64 = 18446744073709551615n;
 
-/**
- * Clean up pasted Discord User IDs (e.g. trims spaces or <@!123456789012345678> mentions).
- * @param {unknown} raw
- * @returns {string}
- */
-function normalizeDiscordUserId(raw) {
-  if (typeof raw !== 'string' && typeof raw !== 'number') return '';
+export interface DiscordProfile {
+  id: string;
+  username: string | null;
+  globalName: string | null;
+  avatarUrl: string;
+  createdAt: string;
+}
+
+export type SnowflakeParseResult =
+  | {
+      valid: true;
+      id: string;
+      createdAt: string;
+      defaultAvatarUrl: string;
+    }
+  | {
+      valid: false;
+      error: string;
+    };
+
+export function normalizeDiscordUserId(raw: unknown): string {
+  if (typeof raw !== "string" && typeof raw !== "number") return "";
   const trimmed = String(raw).trim();
   const mentionMatch = /^<@!?(\d+)>$/.exec(trimmed);
   return mentionMatch ? mentionMatch[1] : trimmed;
 }
 
-/**
- * Validate a Discord Snowflake ID and decode its creation timestamp & default avatar URL.
- * @param {unknown} rawId
- */
-function parseDiscordSnowflake(rawId) {
+export function parseDiscordSnowflake(rawId: unknown): SnowflakeParseResult {
   const id = normalizeDiscordUserId(rawId);
   if (!/^\d{17,20}$/.test(id)) {
-    return { valid: false, error: 'Discord User ID must be a 17–20 digit numeric Snowflake ID.' };
+    return {
+      valid: false,
+      error: "Discord User ID must be a 17–20 digit numeric Snowflake ID.",
+    };
   }
 
-  let snowflake;
+  let snowflake: bigint;
   try {
     snowflake = BigInt(id);
   } catch {
-    return { valid: false, error: 'Invalid Discord User ID.' };
+    return { valid: false, error: "Invalid Discord User ID." };
   }
 
   if (snowflake <= 0n || snowflake > MAX_UINT64) {
-    return { valid: false, error: 'Discord User ID is out of 64-bit Snowflake range.' };
+    return { valid: false, error: "Discord User ID is out of 64-bit Snowflake range." };
   }
 
   const timestampMs = Number((snowflake >> 22n) + DISCORD_EPOCH);
   if (!Number.isFinite(timestampMs) || timestampMs < Number(DISCORD_EPOCH)) {
-    return { valid: false, error: 'Invalid Discord Snowflake timestamp.' };
+    return { valid: false, error: "Invalid Discord Snowflake timestamp." };
   }
 
-  // Allow slight clock skew up to 1 day ahead
   if (timestampMs > Date.now() + 86_400_000) {
-    return { valid: false, error: 'Discord User ID timestamp is in the future.' };
+    return { valid: false, error: "Discord User ID timestamp is in the future." };
   }
 
   const defaultAvatarIndex = Number((snowflake >> 22n) % 6n);
@@ -53,20 +66,34 @@ function parseDiscordSnowflake(rawId) {
   };
 }
 
-/**
- * Optionally fetch a Discord user profile from Discord REST API v10 if a bot token is configured.
- * Gracefully degrades if no token is provided or if Discord returns an error.
- * @param {string} userId
- * @param {string} botToken
- * @param {typeof fetch} [fetchImpl=fetch]
- */
-async function fetchDiscordProfile(userId, botToken, fetchImpl = fetch) {
+interface DiscordApiUser {
+  id: string;
+  username?: string;
+  global_name?: string | null;
+  avatar?: string | null;
+  discriminator?: string;
+}
+
+export async function fetchDiscordProfile(
+  userId: unknown,
+  botToken: string | undefined,
+  fetchImpl: typeof fetch = fetch,
+): Promise<
+  | {
+      ok: true;
+      resolved: boolean;
+      lookupWarning?: string;
+      profile: DiscordProfile;
+    }
+  | { ok: false; status: number; error: string }
+> {
   const parsed = parseDiscordSnowflake(userId);
   if (!parsed.valid) {
     return { ok: false, status: 400, error: parsed.error };
   }
 
-  if (!botToken) {
+  const token = botToken?.trim();
+  if (!token) {
     return {
       ok: true,
       resolved: false,
@@ -83,8 +110,8 @@ async function fetchDiscordProfile(userId, botToken, fetchImpl = fetch) {
   try {
     const res = await fetchImpl(`https://discord.com/api/v10/users/${parsed.id}`, {
       headers: {
-        Authorization: `Bot ${botToken}`,
-        'User-Agent': 'CordNotes (https://github.com/fireinakage/notetaker, 1.0)',
+        Authorization: `Bot ${token}`,
+        "User-Agent": "CordNotes (https://github.com/fireinakage/notetaker, 1.0)",
       },
     });
 
@@ -92,9 +119,10 @@ async function fetchDiscordProfile(userId, botToken, fetchImpl = fetch) {
       return {
         ok: true,
         resolved: false,
-        lookupWarning: res.status === 404
-          ? 'Discord API reported user not found (404).'
-          : `Discord API lookup returned HTTP ${res.status}.`,
+        lookupWarning:
+          res.status === 404
+            ? "Discord API reported user not found (404)."
+            : `Discord API lookup returned HTTP ${res.status}.`,
         profile: {
           id: parsed.id,
           username: null,
@@ -105,19 +133,20 @@ async function fetchDiscordProfile(userId, botToken, fetchImpl = fetch) {
       };
     }
 
-    const data = await res.json();
+    const data = (await res.json()) as DiscordApiUser;
     let avatarUrl = parsed.defaultAvatarUrl;
     if (data.avatar) {
-      const ext = String(data.avatar).startsWith('a_') ? 'gif' : 'png';
+      const ext = String(data.avatar).startsWith("a_") ? "gif" : "png";
       avatarUrl = `https://cdn.discordapp.com/avatars/${parsed.id}/${data.avatar}.${ext}?size=256`;
-    } else if (data.discriminator && data.discriminator !== '0') {
+    } else if (data.discriminator && data.discriminator !== "0") {
       const idx = Number(data.discriminator) % 5;
       avatarUrl = `https://cdn.discordapp.com/embed/avatars/${idx}.png`;
     }
 
-    const username = data.discriminator && data.discriminator !== '0'
-      ? `${data.username}#${data.discriminator}`
-      : data.username || null;
+    const username =
+      data.discriminator && data.discriminator !== "0"
+        ? `${data.username}#${data.discriminator}`
+        : data.username || null;
 
     return {
       ok: true,
@@ -131,10 +160,11 @@ async function fetchDiscordProfile(userId, botToken, fetchImpl = fetch) {
       },
     };
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
     return {
       ok: true,
       resolved: false,
-      lookupWarning: `Discord API lookup failed: ${err.message}`,
+      lookupWarning: `Discord API lookup failed: ${msg}`,
       profile: {
         id: parsed.id,
         username: null,
@@ -145,9 +175,3 @@ async function fetchDiscordProfile(userId, botToken, fetchImpl = fetch) {
     };
   }
 }
-
-module.exports = {
-  normalizeDiscordUserId,
-  parseDiscordSnowflake,
-  fetchDiscordProfile,
-};

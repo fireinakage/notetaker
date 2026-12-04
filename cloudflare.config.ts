@@ -1,0 +1,38 @@
+import { bindings, defineConfig } from "cf/config";
+import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
+
+const nodeEnv =
+  (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
+    ?.env ?? {};
+const customDomain = nodeEnv.CUSTOM_DOMAIN?.trim();
+
+export default defineConfig(({ isPreview }) => ({
+  worker: {
+    name: "cordnotes",
+    compatibilityDate: "2026-12-04",
+    compatibilityFlags: ["nodejs_compat"],
+    entrypoint,
+    assets: {
+      htmlHandling: "auto-trailing-slash",
+      notFoundHandling: "none",
+      runWorkerFirst: ["/api/*", "/auth/*", "/health"],
+    },
+    ...(customDomain && !isPreview ? { domains: [customDomain] } : {}),
+    observability: {
+      enabled: true,
+      logs: { enabled: true, headSamplingRate: 1 },
+      traces: { enabled: true, headSamplingRate: 0.1 },
+    },
+    env: {
+      DB: bindings.d1({
+        name: "cordnotes-db",
+        ...(nodeEnv.D1_DATABASE_ID ? { id: nodeEnv.D1_DATABASE_ID } : {}),
+      }),
+      GITHUB_CLIENT_ID: bindings.secret(),
+      GITHUB_CLIENT_SECRET: bindings.secret(),
+      SESSION_SECRET: bindings.secret(),
+      ENABLE_DEMO_LOGIN: bindings.text(nodeEnv.ENABLE_DEMO_LOGIN === "true" ? "true" : "false"),
+      ...(nodeEnv.BASE_URL ? { BASE_URL: bindings.text(nodeEnv.BASE_URL) } : {}),
+    },
+  },
+}));
