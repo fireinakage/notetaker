@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CordNotes — Discord User Notes</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Auth View -->
+  <main id="auth-view" class="auth-view hidden">
+    <div class="auth-card">
+      <div class="brand-badge">
+        <span class="brand-icon" aria-hidden="true">💬</span>
+        <span>CordNotes</span>
+      </div>
+      <h1>Notes on Discord users, tied to your GitHub</h1>
+      <p class="auth-subtitle">
+        Look up any Discord User ID, automatically decode account age (and profile info when a bot token is set), and keep private, searchable notes.
+      </p>
+
+      <div id="auth-error-banner" class="alert alert-error hidden"></div>
+
+      <div class="auth-actions">
+        <a id="github-login-btn" href="/auth/github" class="btn btn-github">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+          <span>Continue with GitHub</span>
+        </a>
+
+        <button id="demo-login-btn" type="button" class="btn btn-secondary hidden">
+          Sign in with Local Demo Account
+        </button>
+      </div>
+
+      <section id="oauth-setup-guide" class="setup-guide hidden">
+        <h2>GitHub OAuth Setup Required</h2>
+        <p>Add your GitHub OAuth App credentials in a <code>.env</code> file (copied from <code>.env.example</code>):</p>
+        <ol>
+          <li>Open <a href="https://github.com/settings/developers" target="_blank" rel="noopener noreferrer">GitHub Developer Settings</a> → <strong>OAuth Apps</strong> → <strong>New OAuth App</strong>.</li>
+          <li>Set <strong>Authorization callback URL</strong> to:
+            <div class="copy-row">
+              <code id="callback-url-code">http://localhost:3000/auth/github/callback</code>
+              <button id="copy-callback-btn" type="button" class="btn btn-xs">Copy</button>
+            </div>
+          </li>
+          <li>Put <code>GITHUB_CLIENT_ID</code> and <code>GITHUB_CLIENT_SECRET</code> in <code>.env</code> and restart the server.</li>
+        </ol>
+      </section>
+    </div>
+  </main>
+
+  <!-- App View -->
+  <div id="app-view" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-badge small">
+          <span class="brand-icon" aria-hidden="true">💬</span>
+          <span>CordNotes</span>
+        </div>
+      </div>
+
+      <form id="quick-add-form" class="quick-add-form" autocomplete="off">
+        <div class="input-with-prefix">
+          <span class="input-prefix">ID</span>
+          <input
+            id="discord-id-input"
+            type="text"
+            inputmode="numeric"
+            placeholder="Paste Discord User ID (e.g. 80351110224678912)"
+            aria-label="Discord User ID"
+          />
+        </div>
+        <button type="submit" class="btn btn-primary">Lookup / Add</button>
+      </form>
+
+      <div class="topbar-right">
+        <a href="/api/export" class="btn btn-ghost btn-sm" title="Download all notes as JSON">Export JSON</a>
+        <div class="user-pill">
+          <img id="gh-avatar" class="gh-avatar" src="" alt="" />
+          <span id="gh-login" class="gh-login"></span>
+          <button id="logout-btn" type="button" class="btn btn-ghost btn-xs">Sign out</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <!-- Sidebar -->
+      <aside class="sidebar">
+        <div class="sidebar-controls">
+          <input
+            id="search-input"
+            type="search"
+            class="search-input"
+            placeholder="Search IDs, aliases, tags, notes..."
+            aria-label="Search tracked Discord users and notes"
+          />
+          <div id="tag-filters" class="tag-filters"></div>
+        </div>
+
+        <div id="targets-count" class="sidebar-meta">0 users</div>
+        <div id="targets-list" class="targets-list"></div>
+      </aside>
+
+      <!-- Main Detail Area -->
+      <section class="detail-pane">
+        <div id="empty-detail" class="empty-detail">
+          <div class="empty-card">
+            <h2>Select or add a Discord User ID</h2>
+            <p>Paste any 17–20 digit Discord User ID in the bar above to start taking notes on that user.</p>
+            <div class="tip-box">
+              <strong>How to copy a Discord User ID:</strong>
+              <p>In Discord: <em>User Settings → Advanced → Enable Developer Mode</em>, then right-click any user and click <strong>Copy User ID</strong>.</p>
+            </div>
+          </div>
+        </div>
+
+        <div id="target-detail" class="target-detail hidden">
+          <header class="target-header">
+            <div class="target-identity">
+              <img id="detail-avatar" class="detail-avatar" src="" alt="" />
+              <div class="target-meta">
+                <div class="alias-row">
+                  <input
+                    id="detail-alias-input"
+                    type="text"
+                    class="alias-input"
+                    maxlength="80"
+                    placeholder="Add a nickname / alias..."
+                    aria-label="Nickname or alias"
+                  />
+                  <button id="save-alias-btn" type="button" class="btn btn-secondary btn-sm">Save Alias</button>
+                </div>
+
+                <div class="target-submeta">
+                  <span id="detail-discord-name" class="discord-handle"></span>
+                  <button id="copy-id-btn" type="button" class="id-chip" title="Click to copy Discord User ID">
+                    <span id="detail-discord-id"></span>
+                    <span class="copy-hint">Copy</span>
+                  </button>
+                  <span id="detail-created-at" class="created-chip"></span>
+                </div>
+
+                <div class="tags-row">
+                  <div id="detail-tags" class="tags-list"></div>
+                  <form id="add-tag-form" class="add-tag-form">
+                    <input id="new-tag-input" type="text" maxlength="32" placeholder="+ tag" aria-label="Add tag" />
+                  </form>
+                </div>
+              </div>
+            </div>
+
+            <div class="target-actions">
+              <button id="pin-target-btn" type="button" class="btn btn-ghost btn-sm">Pin User</button>
+              <button id="refresh-discord-btn" type="button" class="btn btn-ghost btn-sm hidden">Refresh Discord Info</button>
+              <button id="delete-target-btn" type="button" class="btn btn-danger btn-sm">Delete User</button>
+            </div>
+          </header>
+
+          <form id="note-form" class="note-composer">
+            <textarea
+              id="note-input"
+              rows="3"
+              maxlength="10000"
+              placeholder="Write a note on this Discord user... (Ctrl+Enter to save)"
+              aria-label="New note"
+            ></textarea>
+            <div class="composer-footer">
+              <label class="checkbox-label">
+                <input id="note-pin-checkbox" type="checkbox" />
+                <span>Pin note to top</span>
+              </label>
+              <button type="submit" class="btn btn-primary">Add Note</button>
+            </div>
+          </form>
+
+          <section class="notes-section">
+            <div class="notes-section-header">
+              <h3>Notes</h3>
+              <span id="notes-count-badge" class="count-pill">0</span>
+            </div>
+            <div id="notes-list" class="notes-list"></div>
+          </section>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
