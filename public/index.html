@@ -39,7 +39,7 @@
         <p>Add your GitHub OAuth App credentials in a <code>.env</code> file (copied from <code>.env.example</code>):</p>
         <ol>
           <li>Open <a href="https://github.com/settings/developers" target="_blank" rel="noopener noreferrer">GitHub Developer Settings</a> → <strong>OAuth Apps</strong> → <strong>New OAuth App</strong>.</li>
-          <li>Set <strong>Authorization callback URL</strong> to:
+          <li>Under <strong>Redirect URIs</strong> (formerly Authorization callback URL), add:
             <div class="copy-row">
               <code id="callback-url-code">http://localhost:3000/auth/github/callback</code>
               <button id="copy-callback-btn" type="button" class="btn btn-xs">Copy</button>

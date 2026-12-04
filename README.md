@@ -22,7 +22,7 @@ A web application where you sign in with **GitHub**, enter any **Discord User ID
    Fill in your GitHub OAuth App credentials:
    - Go to **GitHub Settings → Developer settings → OAuth Apps → New OAuth App**
    - **Homepage URL**: `http://localhost:3000`
-   - **Authorization callback URL**: `http://localhost:3000/auth/github/callback`
+   - **Redirect URI** (formerly Authorization callback URL): `http://localhost:3000/auth/github/callback`
    - Copy **Client ID** (`GITHUB_CLIENT_ID`) and generate a **Client Secret** (`GITHUB_CLIENT_SECRET`) into `.env`.
    - Set `SESSION_SECRET` to a long random string.
    - *(Optional)* Add `DISCORD_BOT_TOKEN` if you want automatic Discord username/avatar lookups.
