@@ -1,4 +1,22 @@
 (() => {
+  const DEFAULT_CATEGORIES = ['General', 'Context', 'VC / Chat', 'Trades', 'Moderation', 'Reminder'];
+  const TEXT_COLORS = [
+    { label: 'Default', value: '#eef1f8' },
+    { label: 'Red', value: '#ff6b6b' },
+    { label: 'Orange', value: '#ffa94d' },
+    { label: 'Yellow', value: '#ffd43b' },
+    { label: 'Green', value: '#51cf66' },
+    { label: 'Cyan', value: '#3bc9db' },
+    { label: 'Blue', value: '#748ffc' },
+    { label: 'Purple', value: '#b197fc' },
+    { label: 'Pink', value: '#f783ac' },
+  ];
+
+  const ALLOWED_TAGS = new Set([
+    'p', 'div', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'del',
+    'ul', 'ol', 'li', 'a', 'span', 'code', 'blockquote',
+  ]);
+
   const state = {
     me: null,
     targets: [],
@@ -8,6 +26,10 @@
     searchQuery: '',
     activeTag: '',
     editingNoteId: null,
+    noteSearchQuery: '',
+    noteCategoryFilter: 'ALL',
+    noteSort: 'pinned_newest',
+    noteGroupByCategory: false,
   };
 
   const els = {
@@ -16,9 +38,6 @@
     authErrorBanner: document.getElementById('auth-error-banner'),
     githubLoginBtn: document.getElementById('github-login-btn'),
     demoLoginBtn: document.getElementById('demo-login-btn'),
-    oauthSetupGuide: document.getElementById('oauth-setup-guide'),
-    callbackUrlCode: document.getElementById('callback-url-code'),
-    copyCallbackBtn: document.getElementById('copy-callback-btn'),
 
     quickAddForm: document.getElementById('quick-add-form'),
     discordIdInput: document.getElementById('discord-id-input'),
@@ -33,13 +52,25 @@
 
     emptyDetail: document.getElementById('empty-detail'),
     targetDetail: document.getElementById('target-detail'),
+    mobileBackBtn: document.getElementById('mobile-back-btn'),
+    mobileBarTitle: document.getElementById('mobile-bar-title'),
+
+    detailBanner: document.getElementById('detail-banner'),
     detailAvatar: document.getElementById('detail-avatar'),
-    detailAliasInput: document.getElementById('detail-alias-input'),
-    saveAliasBtn: document.getElementById('save-alias-btn'),
-    detailDiscordName: document.getElementById('detail-discord-name'),
+    detailDisplayName: document.getElementById('detail-display-name'),
+    detailPronounsBadge: document.getElementById('detail-pronouns-badge'),
+    detailUsername: document.getElementById('detail-username'),
     copyIdBtn: document.getElementById('copy-id-btn'),
     detailDiscordId: document.getElementById('detail-discord-id'),
     detailCreatedAt: document.getElementById('detail-created-at'),
+    detailBioDisplay: document.getElementById('detail-bio-display'),
+
+    profileEditDetails: document.getElementById('profile-edit-details'),
+    detailAliasInput: document.getElementById('detail-alias-input'),
+    detailPronounsInput: document.getElementById('detail-pronouns-input'),
+    detailBioInput: document.getElementById('detail-bio-input'),
+    saveProfileBtn: document.getElementById('save-profile-btn'),
+
     detailTags: document.getElementById('detail-tags'),
     addTagForm: document.getElementById('add-tag-form'),
     newTagInput: document.getElementById('new-tag-input'),
@@ -48,13 +79,269 @@
     deleteTargetBtn: document.getElementById('delete-target-btn'),
 
     noteForm: document.getElementById('note-form'),
-    noteInput: document.getElementById('note-input'),
+    composerToolbar: document.getElementById('composer-toolbar'),
+    noteEditor: document.getElementById('note-editor'),
+    noteCategoryInput: document.getElementById('note-category-input'),
+    noteCategorySuggestions: document.getElementById('note-category-suggestions'),
     notePinCheckbox: document.getElementById('note-pin-checkbox'),
     notesCountBadge: document.getElementById('notes-count-badge'),
+    noteSearchInput: document.getElementById('note-search-input'),
+    noteSortSelect: document.getElementById('note-sort-select'),
+    noteGroupToggle: document.getElementById('note-group-toggle'),
+    noteCategoryFilters: document.getElementById('note-category-filters'),
     notesList: document.getElementById('notes-list'),
 
     toast: document.getElementById('toast'),
   };
+
+  function isMobileViewport() {
+    return window.matchMedia('(max-width: 880px)').matches;
+  }
+
+  function setMobileDetailOpen(open) {
+    els.appView.classList.toggle('mobile-detail-open', Boolean(open));
+  }
+
+  function defaultDiscordAvatar(discordUserId) {
+    try {
+      if (/^\d{17,20}$/.test(String(discordUserId || ''))) {
+        const idx = Number((BigInt(discordUserId) >> 22n) % 6n);
+        return `https://cdn.discordapp.com/embed/avatars/${idx}.png`;
+      }
+    } catch {
+      // Fallback below
+    }
+    return 'https://cdn.discordapp.com/embed/avatars/0.png';
+  }
+
+  function attachAvatarFallback(imgEl, discordUserId) {
+    const fallback = defaultDiscordAvatar(discordUserId);
+    imgEl.dataset.fallbackApplied = '0';
+    imgEl.onerror = () => {
+      if (imgEl.dataset.fallbackApplied === '1') return;
+      imgEl.dataset.fallbackApplied = '1';
+      imgEl.src = fallback;
+    };
+  }
+
+  function sanitizeCssColor(raw) {
+    if (!raw) return null;
+    const trimmed = String(raw).trim();
+    if (/^#[0-9a-fA-F]{3}$/.test(trimmed) || /^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+      return trimmed.toLowerCase();
+    }
+    const rgb = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i.exec(trimmed);
+    if (rgb && Number(rgb[1]) <= 255 && Number(rgb[2]) <= 255 && Number(rgb[3]) <= 255) {
+      return `rgb(${rgb[1]}, ${rgb[2]}, ${rgb[3]})`;
+    }
+    return null;
+  }
+
+  function sanitizeHref(raw) {
+    if (!raw) return null;
+    let candidate = String(raw).trim();
+    if (!candidate) return null;
+    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(candidate)) {
+      candidate = `https://${candidate}`;
+    }
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') {
+        return parsed.href;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function sanitizeNodeChildren(sourceParent, targetParent, doc) {
+    for (const child of Array.from(sourceParent.childNodes)) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        targetParent.appendChild(doc.createTextNode(child.textContent || ''));
+        continue;
+      }
+      if (child.nodeType !== Node.ELEMENT_NODE) continue;
+
+      const rawTag = child.tagName.toLowerCase();
+      if (rawTag === 'script' || rawTag === 'style' || rawTag === 'iframe' || rawTag === 'object') {
+        continue;
+      }
+
+      const tag = rawTag === 'font' ? 'span' : rawTag;
+      if (!ALLOWED_TAGS.has(tag)) {
+        sanitizeNodeChildren(child, targetParent, doc);
+        continue;
+      }
+
+      const cleanEl = doc.createElement(tag);
+      if (tag === 'a') {
+        const href = sanitizeHref(child.getAttribute('href'));
+        if (href) {
+          cleanEl.setAttribute('href', href);
+          cleanEl.setAttribute('target', '_blank');
+          cleanEl.setAttribute('rel', 'noopener noreferrer');
+        }
+      }
+
+      const colorVal = sanitizeCssColor(
+        child.style?.color || (rawTag === 'font' ? child.getAttribute('color') : ''),
+      );
+      if (colorVal) {
+        cleanEl.style.color = colorVal;
+      }
+
+      sanitizeNodeChildren(child, cleanEl, doc);
+      targetParent.appendChild(cleanEl);
+    }
+  }
+
+  function sanitizeHtmlClient(rawHtml) {
+    if (!rawHtml || typeof rawHtml !== 'string') return '';
+    const parser = new DOMParser();
+    const parsed = parser.parseFromString(rawHtml, 'text/html');
+    const container = document.createElement('div');
+    sanitizeNodeChildren(parsed.body, container, document);
+    return container.innerHTML.trim();
+  }
+
+  function saveSelection(editorEl) {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return null;
+    const range = sel.getRangeAt(0);
+    if (!editorEl.contains(range.commonAncestorContainer)) return null;
+    return range.cloneRange();
+  }
+
+  function restoreSelection(editorEl, range) {
+    editorEl.focus();
+    if (!range) return;
+    const sel = window.getSelection();
+    if (!sel) return;
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  function buildRichToolbar(toolbarEl, editorEl) {
+    toolbarEl.replaceChildren();
+    let savedRange = null;
+
+    const actions = [
+      { label: 'B', title: 'Bold (Ctrl+B)', cmd: 'bold', cls: 'fmt-bold' },
+      { label: 'I', title: 'Italic (Ctrl+I)', cmd: 'italic', cls: 'fmt-italic' },
+      { label: 'U', title: 'Underline (Ctrl+U)', cmd: 'underline', cls: 'fmt-underline' },
+      { label: 'S', title: 'Strikethrough', cmd: 'strikeThrough', cls: 'fmt-strike' },
+      { type: 'sep' },
+      { label: '• List', title: 'Bullet list', cmd: 'insertUnorderedList' },
+      { label: '1. List', title: 'Numbered list', cmd: 'insertOrderedList' },
+      { type: 'sep' },
+      { label: '🔗 Link', title: 'Insert hyperlink', custom: 'link' },
+      { label: 'Tx', title: 'Clear formatting', cmd: 'removeFormat' },
+    ];
+
+    for (const item of actions) {
+      if (item.type === 'sep') {
+        const sep = document.createElement('span');
+        sep.className = 'toolbar-sep';
+        toolbarEl.appendChild(sep);
+        continue;
+      }
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toolbar-btn' + (item.cls ? ` ${item.cls}` : '');
+      btn.textContent = item.label;
+      btn.title = item.title;
+      btn.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        if (item.custom === 'link') {
+          savedRange = saveSelection(editorEl);
+          const rawUrl = window.prompt('Enter URL (https://...):', 'https://');
+          if (rawUrl === null) return;
+          const safeUrl = sanitizeHref(rawUrl);
+          if (!safeUrl) {
+            showToast('Please enter a valid http(s) or mailto URL.', true);
+            return;
+          }
+          restoreSelection(editorEl, savedRange);
+          const sel = window.getSelection();
+          if (sel && !sel.isCollapsed) {
+            document.execCommand('createLink', false, safeUrl);
+          } else {
+            const anchor = document.createElement('a');
+            anchor.href = safeUrl;
+            anchor.target = '_blank';
+            anchor.rel = 'noopener noreferrer';
+            anchor.textContent = safeUrl;
+            if (sel && sel.rangeCount > 0) {
+              const r = sel.getRangeAt(0);
+              r.insertNode(anchor);
+              r.setStartAfter(anchor);
+              r.collapse(true);
+              sel.removeAllRanges();
+              sel.addRange(r);
+            } else {
+              editorEl.appendChild(anchor);
+            }
+          }
+          return;
+        }
+        editorEl.focus();
+        document.execCommand(item.cmd, false);
+      });
+      toolbarEl.appendChild(btn);
+    }
+
+    // Color picker & swatches
+    const sep = document.createElement('span');
+    sep.className = 'toolbar-sep';
+    toolbarEl.appendChild(sep);
+
+    const colorWrap = document.createElement('div');
+    colorWrap.className = 'toolbar-colors';
+
+    for (const swatch of TEXT_COLORS) {
+      const swBtn = document.createElement('button');
+      swBtn.type = 'button';
+      swBtn.className = 'color-swatch';
+      swBtn.title = `Text color: ${swatch.label}`;
+      swBtn.style.backgroundColor = swatch.value;
+      swBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        editorEl.focus();
+        document.execCommand('styleWithCSS', false, 'true');
+        document.execCommand('foreColor', false, swatch.value);
+      });
+      colorWrap.appendChild(swBtn);
+    }
+
+    const customColorLabel = document.createElement('label');
+    customColorLabel.className = 'color-picker-btn';
+    customColorLabel.title = 'Custom text color';
+    customColorLabel.textContent = 'A';
+
+    const customColorInput = document.createElement('input');
+    customColorInput.type = 'color';
+    customColorInput.value = '#748ffc';
+    customColorInput.addEventListener('mousedown', () => {
+      savedRange = saveSelection(editorEl);
+    });
+    customColorInput.addEventListener('input', () => {
+      restoreSelection(editorEl, savedRange);
+      document.execCommand('styleWithCSS', false, 'true');
+      document.execCommand('foreColor', false, customColorInput.value);
+    });
+
+    customColorLabel.appendChild(customColorInput);
+    colorWrap.appendChild(customColorLabel);
+    toolbarEl.appendChild(colorWrap);
+  }
+
+  function getEditorPayload(editorEl) {
+    const contentHtml = sanitizeHtmlClient(editorEl.innerHTML);
+    const content = (editorEl.innerText || '').replace(/\r\n/g, '\n').trim();
+    return { content, contentHtml };
+  }
 
   let toastTimer = null;
   function showToast(message, isError = false) {
@@ -119,7 +406,7 @@
     const authError = params.get('auth_error');
     if (authError) {
       const errorMessages = {
-        github_not_configured: 'GitHub OAuth is not configured yet. Add GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to .env.',
+        github_not_configured: 'GitHub OAuth is not configured yet.',
         invalid_state: 'Sign-in verification failed (state mismatch). Please try again.',
         access_denied: 'GitHub sign-in was cancelled.',
         token_exchange_failed: 'Could not exchange GitHub OAuth code. Check your Client ID & Secret.',
@@ -131,15 +418,7 @@
     }
 
     const cfg = meData.config || {};
-    if (!cfg.githubOAuthConfigured) {
-      els.oauthSetupGuide.classList.remove('hidden');
-      els.callbackUrlCode.textContent = cfg.callbackUrl || `${window.location.origin}/auth/github/callback`;
-      els.githubLoginBtn.classList.add('hidden');
-    } else {
-      els.oauthSetupGuide.classList.add('hidden');
-      els.githubLoginBtn.classList.remove('hidden');
-    }
-
+    els.githubLoginBtn.classList.toggle('hidden', !cfg.githubOAuthConfigured);
     els.demoLoginBtn.classList.toggle('hidden', !cfg.demoLoginEnabled);
   }
 
@@ -207,7 +486,9 @@
 
       const avatar = document.createElement('img');
       avatar.className = 'target-item-avatar';
-      avatar.src = target.discordAvatarUrl || 'https://cdn.discordapp.com/embed/avatars/0.png';
+      avatar.referrerPolicy = 'no-referrer';
+      attachAvatarFallback(avatar, target.discordUserId);
+      avatar.src = target.discordAvatarUrl || defaultDiscordAvatar(target.discordUserId);
       avatar.alt = '';
 
       const body = document.createElement('div');
@@ -257,33 +538,77 @@
     }
   }
 
+  function renderBanner(t) {
+    if (t.discordBannerUrl) {
+      els.detailBanner.style.backgroundImage = `url("${t.discordBannerUrl}")`;
+      els.detailBanner.style.backgroundColor = t.discordAccentColor || '#1e2438';
+      els.detailBanner.classList.add('has-image');
+    } else if (t.discordAccentColor) {
+      els.detailBanner.style.backgroundImage = `linear-gradient(135deg, ${t.discordAccentColor}, #1b2033 85%)`;
+      els.detailBanner.style.backgroundColor = t.discordAccentColor;
+      els.detailBanner.classList.remove('has-image');
+    } else {
+      els.detailBanner.style.backgroundImage = '';
+      els.detailBanner.style.backgroundColor = '';
+      els.detailBanner.classList.remove('has-image');
+    }
+  }
+
   function renderTargetDetail() {
     const t = state.selectedTarget;
     if (!t) {
       els.emptyDetail.classList.remove('hidden');
       els.targetDetail.classList.add('hidden');
+      setMobileDetailOpen(false);
       return;
     }
 
     els.emptyDetail.classList.add('hidden');
     els.targetDetail.classList.remove('hidden');
 
-    els.detailAvatar.src = t.discordAvatarUrl || 'https://cdn.discordapp.com/embed/avatars/0.png';
-    els.detailAvatar.alt = targetDisplayName(t);
-    els.detailAliasInput.value = t.alias || '';
+    const primaryName = targetDisplayName(t);
+    els.mobileBarTitle.textContent = primaryName;
 
-    if (t.discordGlobalName || t.discordUsername) {
-      const parts = [];
-      if (t.discordGlobalName) parts.push(t.discordGlobalName);
-      if (t.discordUsername) parts.push(`@${t.discordUsername}`);
-      els.detailDiscordName.textContent = parts.join(' · ');
+    renderBanner(t);
+
+    attachAvatarFallback(els.detailAvatar, t.discordUserId);
+    els.detailAvatar.src = t.discordAvatarUrl || defaultDiscordAvatar(t.discordUserId);
+    els.detailAvatar.alt = primaryName;
+
+    els.detailDisplayName.textContent = primaryName;
+
+    if (t.discordPronouns) {
+      els.detailPronounsBadge.textContent = t.discordPronouns;
+      els.detailPronounsBadge.classList.remove('hidden');
     } else {
-      els.detailDiscordName.textContent = 'Discord User';
+      els.detailPronounsBadge.textContent = '';
+      els.detailPronounsBadge.classList.add('hidden');
     }
+
+    const handleParts = [];
+    if (t.discordUsername) {
+      handleParts.push(`@${t.discordUsername}`);
+    }
+    if (t.alias && t.discordGlobalName && t.alias !== t.discordGlobalName) {
+      handleParts.push(`Display: ${t.discordGlobalName}`);
+    }
+    els.detailUsername.textContent = handleParts.length > 0 ? handleParts.join(' · ') : 'Username unavailable';
 
     els.detailDiscordId.textContent = t.discordUserId;
     els.detailCreatedAt.textContent = `Account created ${formatShortDate(t.discordCreatedAt)}`;
-    els.pinTargetBtn.textContent = t.pinned ? 'Unpin User' : 'Pin User';
+    els.pinTargetBtn.textContent = t.pinned ? '★ Pinned' : 'Pin User';
+
+    if (t.discordBio) {
+      els.detailBioDisplay.textContent = t.discordBio;
+      els.detailBioDisplay.classList.remove('hidden');
+    } else {
+      els.detailBioDisplay.textContent = '';
+      els.detailBioDisplay.classList.add('hidden');
+    }
+
+    els.detailAliasInput.value = t.alias || '';
+    els.detailPronounsInput.value = t.discordPronouns || '';
+    els.detailBioInput.value = t.discordBio || '';
 
     // Tags
     els.detailTags.replaceChildren();
@@ -305,12 +630,304 @@
       els.detailTags.appendChild(chip);
     }
 
+    updateCategorySuggestions();
     renderNotesList();
   }
 
+  function updateCategorySuggestions() {
+    const used = new Set(DEFAULT_CATEGORIES);
+    for (const n of state.notes) {
+      if (n.category) used.add(n.category);
+    }
+    els.noteCategorySuggestions.replaceChildren();
+    for (const cat of used) {
+      const opt = document.createElement('option');
+      opt.value = cat;
+      els.noteCategorySuggestions.appendChild(opt);
+    }
+  }
+
+  function renderNoteCategoryFilters() {
+    els.noteCategoryFilters.replaceChildren();
+    if (state.notes.length === 0) return;
+
+    const activeNotes = state.notes.filter((n) => !n.archived);
+    const archivedNotes = state.notes.filter((n) => n.archived);
+    const categoryCounts = new Map();
+    let pinnedCount = 0;
+    let uncategorizedCount = 0;
+
+    for (const note of activeNotes) {
+      if (note.pinned) pinnedCount += 1;
+      const cat = (note.category || '').trim();
+      if (cat) {
+        categoryCounts.set(cat, (categoryCounts.get(cat) || 0) + 1);
+      } else {
+        uncategorizedCount += 1;
+      }
+    }
+
+    const pills = [{ key: 'ALL', label: `Active (${activeNotes.length})` }];
+    if (pinnedCount > 0) {
+      pills.push({ key: 'PINNED', label: `★ Pinned (${pinnedCount})` });
+    }
+    const sortedCats = Array.from(categoryCounts.keys()).sort((a, b) => a.localeCompare(b));
+    for (const cat of sortedCats) {
+      pills.push({ key: `CAT:${cat}`, label: `${cat} (${categoryCounts.get(cat)})` });
+    }
+    if (sortedCats.length > 0 && uncategorizedCount > 0) {
+      pills.push({ key: 'UNCATEGORIZED', label: `Uncategorized (${uncategorizedCount})` });
+    }
+    if (archivedNotes.length > 0 || state.noteCategoryFilter === 'ARCHIVED') {
+      pills.push({ key: 'ARCHIVED', label: `Archived (${archivedNotes.length})` });
+    }
+
+    if (
+      state.noteCategoryFilter !== 'ALL' &&
+      !pills.some((p) => p.key === state.noteCategoryFilter)
+    ) {
+      state.noteCategoryFilter = 'ALL';
+    }
+
+    for (const pill of pills) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'note-cat-pill' + (state.noteCategoryFilter === pill.key ? ' active' : '');
+      btn.textContent = pill.label;
+      btn.addEventListener('click', () => {
+        state.noteCategoryFilter = pill.key;
+        renderNotesList();
+      });
+      els.noteCategoryFilters.appendChild(btn);
+    }
+  }
+
+  function getFilteredAndSortedNotes() {
+    const q = state.noteSearchQuery.trim().toLowerCase();
+    const showArchived = state.noteCategoryFilter === 'ARCHIVED';
+
+    let list = state.notes.filter((note) => {
+      if (showArchived) {
+        if (!note.archived) return false;
+      } else {
+        if (note.archived) return false;
+        if (state.noteCategoryFilter === 'PINNED' && !note.pinned) return false;
+        if (state.noteCategoryFilter === 'UNCATEGORIZED' && (note.category || '').trim()) return false;
+        if (state.noteCategoryFilter.startsWith('CAT:')) {
+          const expected = state.noteCategoryFilter.slice(4).toLowerCase();
+          if ((note.category || '').trim().toLowerCase() !== expected) return false;
+        }
+      }
+
+      if (q) {
+        const inContent = note.content.toLowerCase().includes(q);
+        const inCat = (note.category || '').toLowerCase().includes(q);
+        if (!inContent && !inCat) return false;
+      }
+      return true;
+    });
+
+    list = [...list].sort((a, b) => {
+      if (state.noteSort === 'pinned_newest') {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        return Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id - a.id;
+      }
+      if (state.noteSort === 'newest') {
+        return Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id - a.id;
+      }
+      if (state.noteSort === 'oldest') {
+        return Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id - b.id;
+      }
+      if (state.noteSort === 'category') {
+        const catA = (a.category || 'zzz').toLowerCase();
+        const catB = (b.category || 'zzz').toLowerCase();
+        const cmp = catA.localeCompare(catB);
+        if (cmp !== 0) return cmp;
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        return Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id - a.id;
+      }
+      return 0;
+    });
+
+    return list;
+  }
+
+  function buildNoteCard(note) {
+    const card = document.createElement('article');
+    card.className = 'note-card' + (note.pinned ? ' pinned' : '') + (note.archived ? ' archived' : '');
+
+    if (state.editingNoteId === note.id) {
+      const catRow = document.createElement('div');
+      catRow.className = 'note-edit-cat-row';
+      const catInput = document.createElement('input');
+      catInput.type = 'text';
+      catInput.className = 'note-edit-category';
+      catInput.maxLength = 40;
+      catInput.placeholder = 'Category (optional)';
+      catInput.setAttribute('list', 'note-category-suggestions');
+      catInput.value = note.category || '';
+      catRow.appendChild(catInput);
+
+      const editToolbar = document.createElement('div');
+      editToolbar.className = 'rich-toolbar';
+
+      const editEditor = document.createElement('div');
+      editEditor.className = 'rich-editor';
+      editEditor.contentEditable = 'true';
+      editEditor.setAttribute('role', 'textbox');
+      editEditor.setAttribute('aria-multiline', 'true');
+      if (note.contentHtml) {
+        editEditor.innerHTML = sanitizeHtmlClient(note.contentHtml);
+      } else {
+        editEditor.textContent = note.content;
+      }
+
+      buildRichToolbar(editToolbar, editEditor);
+
+      const footer = document.createElement('div');
+      footer.className = 'note-footer';
+
+      const meta = document.createElement('span');
+      meta.textContent = `Created ${formatDate(note.createdAt)}`;
+
+      const actions = document.createElement('div');
+      actions.className = 'note-actions';
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn btn-ghost btn-xs';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', () => {
+        state.editingNoteId = null;
+        renderNotesList();
+      });
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'btn btn-primary btn-xs';
+      saveBtn.textContent = 'Save';
+      saveBtn.addEventListener('click', async () => {
+        const payload = getEditorPayload(editEditor);
+        if (!payload.content) {
+          showToast('Note content cannot be empty.', true);
+          return;
+        }
+        await updateNote(note.id, {
+          content: payload.content,
+          contentHtml: payload.contentHtml,
+          category: catInput.value.trim(),
+        });
+      });
+
+      editEditor.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+          e.preventDefault();
+          saveBtn.click();
+        }
+      });
+
+      actions.append(cancelBtn, saveBtn);
+      footer.append(meta, actions);
+      card.append(catRow, editToolbar, editEditor, footer);
+      return card;
+    }
+
+    if (note.category || note.archived) {
+      const topRow = document.createElement('div');
+      topRow.className = 'note-card-top';
+      if (note.category) {
+        const catBadge = document.createElement('button');
+        catBadge.type = 'button';
+        catBadge.className = 'note-category-badge';
+        catBadge.textContent = note.category;
+        catBadge.title = `Filter by ${note.category}`;
+        catBadge.addEventListener('click', () => {
+          const key = `CAT:${note.category}`;
+          state.noteCategoryFilter = state.noteCategoryFilter === key ? 'ALL' : key;
+          renderNotesList();
+        });
+        topRow.appendChild(catBadge);
+      }
+      if (note.archived) {
+        const archBadge = document.createElement('span');
+        archBadge.className = 'note-archived-badge';
+        archBadge.textContent = 'Archived';
+        topRow.appendChild(archBadge);
+      }
+      card.appendChild(topRow);
+    }
+
+    const content = document.createElement('div');
+    content.className = 'note-content rich-rendered';
+    if (note.contentHtml) {
+      content.innerHTML = sanitizeHtmlClient(note.contentHtml);
+    } else {
+      content.textContent = note.content;
+    }
+
+    const footer = document.createElement('div');
+    footer.className = 'note-footer';
+
+    const meta = document.createElement('span');
+    const edited = note.updatedAt !== note.createdAt ? ` · Edited ${formatDate(note.updatedAt)}` : '';
+    meta.textContent = `${note.pinned ? '★ Pinned · ' : ''}${formatDate(note.createdAt)}${edited}`;
+
+    const actions = document.createElement('div');
+    actions.className = 'note-actions';
+
+    if (note.archived) {
+      const unarchiveBtn = document.createElement('button');
+      unarchiveBtn.type = 'button';
+      unarchiveBtn.className = 'btn btn-secondary btn-xs';
+      unarchiveBtn.textContent = 'Unarchive';
+      unarchiveBtn.addEventListener('click', () =>
+        updateNote(note.id, { archived: false }).then(() => showToast('Note restored from archive')),
+      );
+      actions.appendChild(unarchiveBtn);
+    } else {
+      const pinBtn = document.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.className = 'btn btn-ghost btn-xs';
+      pinBtn.textContent = note.pinned ? 'Unpin' : 'Pin';
+      pinBtn.addEventListener('click', () => updateNote(note.id, { pinned: !note.pinned }));
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'btn btn-ghost btn-xs';
+      editBtn.textContent = 'Edit';
+      editBtn.addEventListener('click', () => {
+        state.editingNoteId = note.id;
+        renderNotesList();
+      });
+
+      const archiveBtn = document.createElement('button');
+      archiveBtn.type = 'button';
+      archiveBtn.className = 'btn btn-ghost btn-xs';
+      archiveBtn.textContent = 'Archive';
+      archiveBtn.addEventListener('click', () =>
+        updateNote(note.id, { archived: true }).then(() => showToast('Note archived')),
+      );
+
+      actions.append(pinBtn, editBtn, archiveBtn);
+    }
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn btn-danger btn-xs';
+    delBtn.textContent = 'Delete';
+    delBtn.addEventListener('click', () => deleteNote(note.id));
+
+    actions.appendChild(delBtn);
+    footer.append(meta, actions);
+    card.append(content, footer);
+    return card;
+  }
+
   function renderNotesList() {
+    renderNoteCategoryFilters();
     els.notesList.replaceChildren();
-    els.notesCountBadge.textContent = String(state.notes.length);
+    const activeCount = state.notes.filter((n) => !n.archived).length;
+    els.notesCountBadge.textContent = String(activeCount);
 
     if (state.notes.length === 0) {
       const empty = document.createElement('div');
@@ -324,87 +941,64 @@
       return;
     }
 
-    for (const note of state.notes) {
-      const card = document.createElement('article');
-      card.className = 'note-card' + (note.pinned ? ' pinned' : '');
+    const visibleNotes = getFilteredAndSortedNotes();
+    if (visibleNotes.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'note-card';
+      const msg = document.createElement('p');
+      msg.className = 'note-content';
+      msg.style.color = 'var(--text-muted)';
+      msg.textContent = state.noteCategoryFilter === 'ARCHIVED'
+        ? 'No archived notes for this user.'
+        : 'No notes match the current filter.';
+      empty.appendChild(msg);
+      els.notesList.appendChild(empty);
+      return;
+    }
 
-      if (state.editingNoteId === note.id) {
-        const textarea = document.createElement('textarea');
-        textarea.className = 'note-edit-textarea';
-        textarea.rows = 3;
-        textarea.value = note.content;
-
-        const footer = document.createElement('div');
-        footer.className = 'note-footer';
-
-        const meta = document.createElement('span');
-        meta.textContent = `Created ${formatDate(note.createdAt)}`;
-
-        const actions = document.createElement('div');
-        actions.className = 'note-actions';
-
-        const cancelBtn = document.createElement('button');
-        cancelBtn.type = 'button';
-        cancelBtn.className = 'btn btn-ghost btn-xs';
-        cancelBtn.textContent = 'Cancel';
-        cancelBtn.addEventListener('click', () => {
-          state.editingNoteId = null;
-          renderNotesList();
-        });
-
-        const saveBtn = document.createElement('button');
-        saveBtn.type = 'button';
-        saveBtn.className = 'btn btn-primary btn-xs';
-        saveBtn.textContent = 'Save';
-        saveBtn.addEventListener('click', async () => {
-          await updateNote(note.id, { content: textarea.value });
-        });
-
-        actions.append(cancelBtn, saveBtn);
-        footer.append(meta, actions);
-        card.append(textarea, footer);
-      } else {
-        const content = document.createElement('p');
-        content.className = 'note-content';
-        content.textContent = note.content;
-
-        const footer = document.createElement('div');
-        footer.className = 'note-footer';
-
-        const meta = document.createElement('span');
-        const edited = note.updatedAt !== note.createdAt ? ` · Edited ${formatDate(note.updatedAt)}` : '';
-        meta.textContent = `${note.pinned ? '★ Pinned · ' : ''}${formatDate(note.createdAt)}${edited}`;
-
-        const actions = document.createElement('div');
-        actions.className = 'note-actions';
-
-        const pinBtn = document.createElement('button');
-        pinBtn.type = 'button';
-        pinBtn.className = 'btn btn-ghost btn-xs';
-        pinBtn.textContent = note.pinned ? 'Unpin' : 'Pin';
-        pinBtn.addEventListener('click', () => updateNote(note.id, { pinned: !note.pinned }));
-
-        const editBtn = document.createElement('button');
-        editBtn.type = 'button';
-        editBtn.className = 'btn btn-ghost btn-xs';
-        editBtn.textContent = 'Edit';
-        editBtn.addEventListener('click', () => {
-          state.editingNoteId = note.id;
-          renderNotesList();
-        });
-
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'btn btn-danger btn-xs';
-        delBtn.textContent = 'Delete';
-        delBtn.addEventListener('click', () => deleteNote(note.id));
-
-        actions.append(pinBtn, editBtn, delBtn);
-        footer.append(meta, actions);
-        card.append(content, footer);
+    if (state.noteGroupByCategory) {
+      const groups = new Map();
+      for (const note of visibleNotes) {
+        const key = (note.category || '').trim() || 'Uncategorized';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(note);
       }
 
-      els.notesList.appendChild(card);
+      const groupNames = Array.from(groups.keys()).sort((a, b) => {
+        if (a === 'Uncategorized') return 1;
+        if (b === 'Uncategorized') return -1;
+        return a.localeCompare(b);
+      });
+
+      for (const groupName of groupNames) {
+        const groupNotes = groups.get(groupName);
+        const section = document.createElement('div');
+        section.className = 'note-group';
+
+        const header = document.createElement('div');
+        header.className = 'note-group-header';
+
+        const title = document.createElement('span');
+        title.textContent = groupName;
+
+        const count = document.createElement('span');
+        count.className = 'count-pill';
+        count.textContent = String(groupNotes.length);
+
+        header.append(title, count);
+        section.appendChild(header);
+
+        for (const note of groupNotes) {
+          section.appendChild(buildNoteCard(note));
+        }
+
+        els.notesList.appendChild(section);
+      }
+      return;
+    }
+
+    for (const note of visibleNotes) {
+      els.notesList.appendChild(buildNoteCard(note));
     }
   }
 
@@ -419,8 +1013,15 @@
   }
 
   async function selectTarget(targetId) {
+    const switchingTarget = state.selectedTargetId !== targetId;
     state.selectedTargetId = targetId;
     state.editingNoteId = null;
+    if (switchingTarget) {
+      state.noteCategoryFilter = 'ALL';
+      state.noteSearchQuery = '';
+      els.noteSearchInput.value = '';
+    }
+    setMobileDetailOpen(true);
     renderTargetsList();
 
     const data = await api(`/api/targets/${targetId}`);
@@ -441,20 +1042,24 @@
     }
     await loadTargets();
     await selectTarget(data.target.id);
-    els.noteInput.focus();
+    if (!isMobileViewport()) {
+      els.noteEditor.focus();
+    }
   }
 
-  async function saveAlias() {
+  async function saveProfileDetails() {
     if (!state.selectedTarget) return;
     const alias = els.detailAliasInput.value.trim();
+    const discordPronouns = els.detailPronounsInput.value.trim();
+    const discordBio = els.detailBioInput.value.trim();
     const data = await api(`/api/targets/${state.selectedTarget.id}`, {
       method: 'PATCH',
-      body: JSON.stringify({ alias }),
+      body: JSON.stringify({ alias, discordPronouns, discordBio }),
     });
     state.selectedTarget = data.target;
     await loadTargets();
     renderTargetDetail();
-    showToast('Alias updated');
+    showToast('Profile details saved');
   }
 
   async function addTag(tag) {
@@ -515,19 +1120,28 @@
     state.selectedTargetId = null;
     state.selectedTarget = null;
     state.notes = [];
+    setMobileDetailOpen(false);
     await loadTargets();
     renderTargetDetail();
     showToast('Discord user deleted');
   }
 
-  async function createNote(content, pinned) {
+  async function createNote(payload, category, pinned) {
     if (!state.selectedTarget) return;
     await api(`/api/targets/${state.selectedTarget.id}/notes`, {
       method: 'POST',
-      body: JSON.stringify({ content, pinned }),
+      body: JSON.stringify({
+        content: payload.content,
+        contentHtml: payload.contentHtml,
+        category,
+        pinned,
+      }),
     });
-    els.noteInput.value = '';
+    els.noteEditor.innerHTML = '';
     els.notePinCheckbox.checked = false;
+    if (state.noteCategoryFilter === 'ARCHIVED') {
+      state.noteCategoryFilter = 'ALL';
+    }
     await selectTarget(state.selectedTarget.id);
     await loadTargets();
     showToast('Note saved');
@@ -544,18 +1158,15 @@
   }
 
   async function deleteNote(noteId) {
-    if (!window.confirm('Delete this note?')) return;
+    if (!window.confirm('Delete this note permanently?')) return;
     await api(`/api/notes/${noteId}`, { method: 'DELETE' });
     await selectTarget(state.selectedTarget.id);
     await loadTargets();
     showToast('Note deleted');
   }
 
-  // Event listeners
-  els.copyCallbackBtn.addEventListener('click', async () => {
-    await navigator.clipboard.writeText(els.callbackUrlCode.textContent);
-    showToast('Callback URL copied');
-  });
+  // Initialize composer toolbar
+  buildRichToolbar(els.composerToolbar, els.noteEditor);
 
   els.demoLoginBtn.addEventListener('click', async () => {
     try {
@@ -574,7 +1185,12 @@
     state.selectedTargetId = null;
     state.selectedTarget = null;
     state.notes = [];
+    setMobileDetailOpen(false);
     await init();
+  });
+
+  els.mobileBackBtn.addEventListener('click', () => {
+    setMobileDetailOpen(false);
   });
 
   els.quickAddForm.addEventListener('submit', async (e) => {
@@ -598,15 +1214,8 @@
     }, 180);
   });
 
-  els.saveAliasBtn.addEventListener('click', () => {
-    saveAlias().catch((err) => showToast(err.message, true));
-  });
-
-  els.detailAliasInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      saveAlias().catch((err) => showToast(err.message, true));
-    }
+  els.saveProfileBtn.addEventListener('click', () => {
+    saveProfileDetails().catch((err) => showToast(err.message, true));
   });
 
   els.copyIdBtn.addEventListener('click', async () => {
@@ -636,19 +1245,37 @@
 
   els.noteForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    const content = els.noteInput.value.trim();
-    if (!content) {
+    const payload = getEditorPayload(els.noteEditor);
+    if (!payload.content) {
       showToast('Please enter a note first.', true);
       return;
     }
-    createNote(content, els.notePinCheckbox.checked).catch((err) => showToast(err.message, true));
+    const category = els.noteCategoryInput.value.trim();
+    createNote(payload, category, els.notePinCheckbox.checked).catch((err) => showToast(err.message, true));
   });
 
-  els.noteInput.addEventListener('keydown', (e) => {
+  els.noteEditor.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();
       els.noteForm.requestSubmit();
     }
+  });
+
+  els.noteSearchInput.addEventListener('input', () => {
+    state.noteSearchQuery = els.noteSearchInput.value;
+    renderNotesList();
+  });
+
+  els.noteSortSelect.addEventListener('change', () => {
+    state.noteSort = els.noteSortSelect.value;
+    renderNotesList();
+  });
+
+  els.noteGroupToggle.addEventListener('click', () => {
+    state.noteGroupByCategory = !state.noteGroupByCategory;
+    els.noteGroupToggle.classList.toggle('active', state.noteGroupByCategory);
+    els.noteGroupToggle.setAttribute('aria-pressed', String(state.noteGroupByCategory));
+    renderNotesList();
   });
 
   async function init() {
@@ -661,7 +1288,7 @@
 
     renderAppView();
     await loadTargets();
-    if (state.targets.length > 0 && !state.selectedTargetId) {
+    if (state.targets.length > 0 && !state.selectedTargetId && !isMobileViewport()) {
       await selectTarget(state.targets[0].id);
     } else {
       renderTargetDetail();

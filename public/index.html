@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>CordNotes — Discord User Notes</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -16,7 +16,7 @@
       </div>
       <h1>Notes on Discord users, tied to your GitHub</h1>
       <p class="auth-subtitle">
-        Look up any Discord User ID, automatically decode account age (and profile info when a bot token is set), and keep private, searchable notes.
+        Look up any Discord User ID, automatically decode account age (and profile info when a bot token is set), and keep private, organized, searchable notes.
       </p>
 
       <div id="auth-error-banner" class="alert alert-error hidden"></div>
@@ -33,21 +33,6 @@
           Sign in with Local Demo Account
         </button>
       </div>
-
-      <section id="oauth-setup-guide" class="setup-guide hidden">
-        <h2>GitHub OAuth Setup Required</h2>
-        <p>Add your GitHub OAuth App credentials in <code>.dev.vars</code> (for local <code>cf dev</code>) or as Cloudflare Worker secrets:</p>
-        <ol>
-          <li>Open <a href="https://github.com/settings/developers" target="_blank" rel="noopener noreferrer">GitHub Developer Settings</a> → <strong>OAuth Apps</strong> → <strong>New OAuth App</strong>.</li>
-          <li>Under <strong>Redirect URIs</strong> (formerly Authorization callback URL), add:
-            <div class="copy-row">
-              <code id="callback-url-code">https://your-domain/auth/github/callback</code>
-              <button id="copy-callback-btn" type="button" class="btn btn-xs">Copy</button>
-            </div>
-          </li>
-          <li>Set <code>GITHUB_CLIENT_ID</code>, <code>GITHUB_CLIENT_SECRET</code>, and <code>SESSION_SECRET</code> in <code>.dev.vars</code> or Worker Secrets, then refresh.</li>
-        </ol>
-      </section>
     </div>
   </main>
 
@@ -78,7 +63,7 @@
       <div class="topbar-right">
         <a href="/api/export" class="btn btn-ghost btn-sm" title="Download all notes as JSON">Export JSON</a>
         <div class="user-pill">
-          <img id="gh-avatar" class="gh-avatar" src="" alt="" />
+          <img id="gh-avatar" class="gh-avatar" src="" alt="" referrerpolicy="no-referrer" />
           <span id="gh-login" class="gh-login"></span>
           <button id="logout-btn" type="button" class="btn btn-ghost btn-xs">Sign out</button>
         </div>
@@ -93,7 +78,7 @@
             id="search-input"
             type="search"
             class="search-input"
-            placeholder="Search IDs, aliases, tags, notes..."
+            placeholder="Search IDs, names, bios, tags, notes..."
             aria-label="Search tracked Discord users and notes"
           />
           <div id="tag-filters" class="tag-filters"></div>
@@ -117,24 +102,35 @@
         </div>
 
         <div id="target-detail" class="target-detail hidden">
-          <header class="target-header">
-            <div class="target-identity">
-              <img id="detail-avatar" class="detail-avatar" src="" alt="" />
-              <div class="target-meta">
-                <div class="alias-row">
-                  <input
-                    id="detail-alias-input"
-                    type="text"
-                    class="alias-input"
-                    maxlength="80"
-                    placeholder="Add a nickname / alias..."
-                    aria-label="Nickname or alias"
-                  />
-                  <button id="save-alias-btn" type="button" class="btn btn-secondary btn-sm">Save Alias</button>
+          <div class="mobile-detail-bar">
+            <button id="mobile-back-btn" type="button" class="btn btn-ghost btn-sm">← All Users</button>
+            <span id="mobile-bar-title" class="mobile-bar-title"></span>
+          </div>
+
+          <header class="profile-card">
+            <div id="detail-banner" class="profile-banner">
+              <div class="profile-banner-actions">
+                <button id="pin-target-btn" type="button" class="btn btn-banner btn-sm">Pin User</button>
+                <button id="refresh-discord-btn" type="button" class="btn btn-banner btn-sm hidden">Refresh Discord</button>
+                <button id="delete-target-btn" type="button" class="btn btn-danger btn-sm">Delete</button>
+              </div>
+            </div>
+
+            <div class="profile-body">
+              <div class="profile-avatar-row">
+                <div class="avatar-ring">
+                  <img id="detail-avatar" class="detail-avatar" src="" alt="" referrerpolicy="no-referrer" />
+                </div>
+              </div>
+
+              <div class="profile-identity">
+                <div class="profile-title-row">
+                  <h2 id="detail-display-name" class="profile-display-name">Discord User</h2>
+                  <span id="detail-pronouns-badge" class="pronouns-badge hidden"></span>
                 </div>
 
                 <div class="target-submeta">
-                  <span id="detail-discord-name" class="discord-handle"></span>
+                  <span id="detail-username" class="discord-handle"></span>
                   <button id="copy-id-btn" type="button" class="id-chip" title="Click to copy Discord User ID">
                     <span id="detail-discord-id"></span>
                     <span class="copy-hint">Copy</span>
@@ -142,44 +138,126 @@
                   <span id="detail-created-at" class="created-chip"></span>
                 </div>
 
-                <div class="tags-row">
-                  <div id="detail-tags" class="tags-list"></div>
-                  <form id="add-tag-form" class="add-tag-form">
-                    <input id="new-tag-input" type="text" maxlength="32" placeholder="+ tag" aria-label="Add tag" />
-                  </form>
-                </div>
+                <p id="detail-bio-display" class="profile-bio-text hidden"></p>
               </div>
-            </div>
 
-            <div class="target-actions">
-              <button id="pin-target-btn" type="button" class="btn btn-ghost btn-sm">Pin User</button>
-              <button id="refresh-discord-btn" type="button" class="btn btn-ghost btn-sm hidden">Refresh Discord Info</button>
-              <button id="delete-target-btn" type="button" class="btn btn-danger btn-sm">Delete User</button>
+              <details id="profile-edit-details" class="profile-edit-panel">
+                <summary class="profile-edit-summary">Edit Nickname, Pronouns &amp; Bio</summary>
+                <div class="profile-edit-grid">
+                  <label class="field-group">
+                    <span>Custom Nickname / Alias</span>
+                    <input
+                      id="detail-alias-input"
+                      type="text"
+                      class="field-input"
+                      maxlength="80"
+                      placeholder="Optional override name..."
+                    />
+                  </label>
+                  <label class="field-group">
+                    <span>Pronouns</span>
+                    <input
+                      id="detail-pronouns-input"
+                      type="text"
+                      class="field-input"
+                      maxlength="60"
+                      placeholder="e.g. they/them, she/her"
+                    />
+                  </label>
+                  <label class="field-group field-full">
+                    <span>Bio / About Me <small class="field-hint">(Discord's Bot API does not expose user bios or pronouns, so you can save them here)</small></span>
+                    <textarea
+                      id="detail-bio-input"
+                      class="field-textarea"
+                      rows="2"
+                      maxlength="500"
+                      placeholder="Paste or write their Discord bio..."
+                    ></textarea>
+                  </label>
+                </div>
+                <div class="profile-edit-footer">
+                  <button id="save-profile-btn" type="button" class="btn btn-primary btn-sm">Save Profile Details</button>
+                </div>
+              </details>
+
+              <div class="tags-row">
+                <div id="detail-tags" class="tags-list"></div>
+                <form id="add-tag-form" class="add-tag-form">
+                  <input id="new-tag-input" type="text" maxlength="32" placeholder="+ tag" aria-label="Add tag" />
+                </form>
+              </div>
             </div>
           </header>
 
           <form id="note-form" class="note-composer">
-            <textarea
-              id="note-input"
-              rows="3"
-              maxlength="10000"
-              placeholder="Write a note on this Discord user... (Ctrl+Enter to save)"
+            <div id="composer-toolbar" class="rich-toolbar" role="toolbar" aria-label="Note formatting"></div>
+            <div
+              id="note-editor"
+              class="rich-editor"
+              contenteditable="true"
+              role="textbox"
+              aria-multiline="true"
               aria-label="New note"
-            ></textarea>
+              data-placeholder="Write a note on this Discord user... (Ctrl+Enter to save)"
+            ></div>
             <div class="composer-footer">
-              <label class="checkbox-label">
-                <input id="note-pin-checkbox" type="checkbox" />
-                <span>Pin note to top</span>
-              </label>
+              <div class="composer-options">
+                <label class="category-picker">
+                  <span>Category</span>
+                  <input
+                    id="note-category-input"
+                    type="text"
+                    maxlength="40"
+                    list="note-category-suggestions"
+                    placeholder="e.g. General, VC, Trades"
+                    aria-label="Note category"
+                  />
+                  <datalist id="note-category-suggestions">
+                    <option value="General"></option>
+                    <option value="Context"></option>
+                    <option value="VC / Chat"></option>
+                    <option value="Trades"></option>
+                    <option value="Moderation"></option>
+                    <option value="Reminder"></option>
+                  </datalist>
+                </label>
+                <label class="checkbox-label">
+                  <input id="note-pin-checkbox" type="checkbox" />
+                  <span>Pin to top</span>
+                </label>
+              </div>
               <button type="submit" class="btn btn-primary">Add Note</button>
             </div>
           </form>
 
           <section class="notes-section">
             <div class="notes-section-header">
-              <h3>Notes</h3>
-              <span id="notes-count-badge" class="count-pill">0</span>
+              <div class="notes-title-group">
+                <h3>Notes</h3>
+                <span id="notes-count-badge" class="count-pill">0</span>
+              </div>
+
+              <div class="notes-org-controls">
+                <input
+                  id="note-search-input"
+                  type="search"
+                  class="note-filter-input"
+                  placeholder="Filter notes..."
+                  aria-label="Filter this user's notes"
+                />
+                <select id="note-sort-select" class="note-sort-select" aria-label="Sort notes">
+                  <option value="pinned_newest">Pinned + Newest</option>
+                  <option value="newest">Newest first</option>
+                  <option value="oldest">Oldest first</option>
+                  <option value="category">By category</option>
+                </select>
+                <button id="note-group-toggle" type="button" class="btn btn-ghost btn-sm" aria-pressed="false">
+                  Group by Category
+                </button>
+              </div>
             </div>
+
+            <div id="note-category-filters" class="note-category-filters"></div>
             <div id="notes-list" class="notes-list"></div>
           </section>
         </div>

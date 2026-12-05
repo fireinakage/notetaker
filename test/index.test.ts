@@ -1,8 +1,11 @@
 import { env, SELF, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import initSql from "../migrations/0001_init.sql?raw";
+import profileAndNoteOrgSql from "../migrations/0002_profile_and_note_org.sql?raw";
+import richNotesAndArchiveSql from "../migrations/0003_rich_notes_and_archive.sql?raw";
 import { createWorkerHandler } from "../src/index.ts";
 import { normalizeDiscordUserId, parseDiscordSnowflake } from "../src/discord.ts";
+import { sanitizeNoteHtml } from "../src/sanitize.ts";
 import type { RuntimeEnv } from "../src/auth.ts";
 
 function makeTestEnv(overrides: Partial<RuntimeEnv> = {}): RuntimeEnv {
@@ -43,8 +46,8 @@ function cookieHeader(jar: Record<string, string>): string {
     .join("; ");
 }
 
-async function applySchema() {
-  const statements = initSql
+async function runSqlStatements(sql: string) {
+  const statements = sql
     .split(";")
     .map((s) =>
       s
@@ -58,6 +61,12 @@ async function applySchema() {
   for (const stmt of statements) {
     await env.DB.prepare(stmt).run();
   }
+}
+
+async function applySchema() {
+  await runSqlStatements(initSql);
+  await runSqlStatements(profileAndNoteOrgSql);
+  await runSqlStatements(richNotesAndArchiveSql);
 }
 
 async function resetTables() {
@@ -84,6 +93,19 @@ describe("Discord Snowflake helpers", () => {
 
     expect(parseDiscordSnowflake("abc").valid).toBe(false);
     expect(parseDiscordSnowflake("12345").valid).toBe(false);
+  });
+
+  it("sanitizes rich-text HTML while preserving safe formatting and stripping XSS", () => {
+    const clean = sanitizeNoteHtml(
+      '<p><b>Bold</b> <u>Under</u> <font color="#ff6b6b">Red</font> <a href="https://example.com" onclick="alert(1)">Link</a><script>alert(1)</script><a href="javascript:alert(2)">Bad</a></p>',
+    );
+    expect(clean).toContain("<b>Bold</b>");
+    expect(clean).toContain("<u>Under</u>");
+    expect(clean).toContain('<span style="color: #ff6b6b">Red</span>');
+    expect(clean).toContain('<a href="https://example.com/" target="_blank" rel="noopener noreferrer">Link</a>');
+    expect(clean).not.toContain("script");
+    expect(clean).not.toContain("onclick");
+    expect(clean).not.toContain("javascript:");
   });
 });
 
@@ -141,6 +163,8 @@ describe("GitHub OAuth, D1 storage, Discord lookup, and user isolation", () => {
             username: "nelly",
             global_name: "Nelly Discord",
             avatar: "a_abc123",
+            banner: "b_banner1",
+            accent_color: 0x5865f2,
             discriminator: "0",
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
@@ -236,26 +260,72 @@ describe("GitHub OAuth, D1 storage, Discord lookup, and user isolation", () => {
         discordUsername: string;
         discordGlobalName: string;
         discordAvatarUrl: string;
+        discordBannerUrl: string;
+        discordAccentColor: string;
       };
     };
     expect(addTargetData.target.discordUserId).toBe("80351110224678912");
     expect(addTargetData.target.discordUsername).toBe("nelly");
     expect(addTargetData.target.discordGlobalName).toBe("Nelly Discord");
     expect(addTargetData.target.discordAvatarUrl).toMatch(/\.gif\?size=256$/);
+    expect(addTargetData.target.discordBannerUrl).toBe(
+      "https://cdn.discordapp.com/banners/80351110224678912/b_banner1.png?size=600",
+    );
+    expect(addTargetData.target.discordAccentColor).toBe("#5865f2");
 
     const targetId = addTargetData.target.id;
 
-    // Add second note
+    // Update bio and pronouns and ensure refresh preserves them
+    const patchProfileRes = await runRequest(`/api/targets/${targetId}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: cookieHeader(aliceJar),
+      },
+      body: JSON.stringify({
+        discordPronouns: "they/them",
+        discordBio: "Community organizer and builder",
+      }),
+    });
+    expect(patchProfileRes.status).toBe(200);
+    const patchedProfile = (await patchProfileRes.json()) as {
+      target: { discordPronouns: string; discordBio: string };
+    };
+    expect(patchedProfile.target.discordPronouns).toBe("they/them");
+    expect(patchedProfile.target.discordBio).toBe("Community organizer and builder");
+
+    const refreshRes = await runRequest(`/api/targets/${targetId}/refresh`, {
+      method: "POST",
+      headers: { Cookie: cookieHeader(aliceJar) },
+    });
+    expect(refreshRes.status).toBe(200);
+    const refreshedProfile = (await refreshRes.json()) as {
+      target: { discordPronouns: string; discordBio: string };
+    };
+    expect(refreshedProfile.target.discordPronouns).toBe("they/them");
+    expect(refreshedProfile.target.discordBio).toBe("Community organizer and builder");
+
+    // Add second note with category and rich formatting
     const addNoteRes = await runRequest(`/api/targets/${targetId}/notes`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Cookie: cookieHeader(aliceJar),
       },
-      body: JSON.stringify({ content: "Prefers UTC evenings", pinned: true }),
+      body: JSON.stringify({
+        content: "Prefers UTC evenings",
+        contentHtml: '<p><b>Prefers</b> <i>UTC</i> <span style="color: #51cf66">evenings</span></p>',
+        category: "Schedule",
+        pinned: true,
+      }),
     });
     expect(addNoteRes.status).toBe(201);
-    const { note: secondNote } = (await addNoteRes.json()) as { note: { id: number } };
+    const { note: secondNote } = (await addNoteRes.json()) as {
+      note: { id: number; category: string; contentHtml: string; archived: boolean };
+    };
+    expect(secondNote.category).toBe("Schedule");
+    expect(secondNote.contentHtml).toContain("<b>Prefers</b>");
+    expect(secondNote.archived).toBe(false);
 
     // Edit note
     const editNoteRes = await runRequest(`/api/notes/${secondNote.id}`, {
@@ -264,11 +334,57 @@ describe("GitHub OAuth, D1 storage, Discord lookup, and user isolation", () => {
         "Content-Type": "application/json",
         Cookie: cookieHeader(aliceJar),
       },
-      body: JSON.stringify({ content: "Prefers UTC evenings (updated)" }),
+      body: JSON.stringify({
+        content: "Prefers UTC evenings (updated)",
+        contentHtml: "<p><s>Prefers</s> <u>UTC</u> evenings (updated)</p>",
+        category: "VC / Chat",
+      }),
     });
     expect(editNoteRes.status).toBe(200);
-    const edited = (await editNoteRes.json()) as { note: { content: string } };
+    const edited = (await editNoteRes.json()) as {
+      note: { content: string; contentHtml: string; category: string };
+    };
     expect(edited.note.content).toBe("Prefers UTC evenings (updated)");
+    expect(edited.note.contentHtml).toContain("<u>UTC</u>");
+    expect(edited.note.category).toBe("VC / Chat");
+
+    // Archive and unarchive note
+    const archiveRes = await runRequest(`/api/notes/${secondNote.id}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: cookieHeader(aliceJar),
+      },
+      body: JSON.stringify({ archived: true }),
+    });
+    expect(archiveRes.status).toBe(200);
+    const archivedData = (await archiveRes.json()) as {
+      note: { archived: boolean; pinned: boolean };
+    };
+    expect(archivedData.note.archived).toBe(true);
+    expect(archivedData.note.pinned).toBe(false);
+
+    const afterArchiveTargetRes = await runRequest(`/api/targets/${targetId}`, {
+      headers: { Cookie: cookieHeader(aliceJar) },
+    });
+    const afterArchiveTarget = (await afterArchiveTargetRes.json()) as {
+      target: { noteCount: number };
+      notes: Array<{ id: number; archived: boolean }>;
+    };
+    expect(afterArchiveTarget.target.noteCount).toBe(1);
+    expect(afterArchiveTarget.notes).toHaveLength(2);
+
+    const unarchiveRes = await runRequest(`/api/notes/${secondNote.id}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: cookieHeader(aliceJar),
+      },
+      body: JSON.stringify({ archived: false }),
+    });
+    expect(unarchiveRes.status).toBe(200);
+    const unarchivedData = (await unarchiveRes.json()) as { note: { archived: boolean } };
+    expect(unarchivedData.note.archived).toBe(false);
 
     // Search by note text
     const searchRes = await runRequest("/api/targets?q=updated", {

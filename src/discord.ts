@@ -6,6 +6,10 @@ export interface DiscordProfile {
   username: string | null;
   globalName: string | null;
   avatarUrl: string;
+  bannerUrl: string | null;
+  accentColor: string | null;
+  bio: string | null;
+  pronouns: string | null;
   createdAt: string;
 }
 
@@ -71,7 +75,36 @@ interface DiscordApiUser {
   username?: string;
   global_name?: string | null;
   avatar?: string | null;
+  banner?: string | null;
+  banner_color?: string | null;
+  accent_color?: number | null;
+  bio?: string | null;
+  pronouns?: string | null;
   discriminator?: string;
+}
+
+function formatAccentColor(bannerColor?: string | null, accentColor?: number | null): string | null {
+  if (typeof bannerColor === "string" && /^#[0-9a-fA-F]{6}$/.test(bannerColor.trim())) {
+    return bannerColor.trim();
+  }
+  if (typeof accentColor === "number" && Number.isInteger(accentColor) && accentColor >= 0 && accentColor <= 0xffffff) {
+    return `#${accentColor.toString(16).padStart(6, "0")}`;
+  }
+  return null;
+}
+
+function emptyDiscordProfile(parsed: Extract<SnowflakeParseResult, { valid: true }>): DiscordProfile {
+  return {
+    id: parsed.id,
+    username: null,
+    globalName: null,
+    avatarUrl: parsed.defaultAvatarUrl,
+    bannerUrl: null,
+    accentColor: null,
+    bio: null,
+    pronouns: null,
+    createdAt: parsed.createdAt,
+  };
 }
 
 export async function fetchDiscordProfile(
@@ -97,13 +130,7 @@ export async function fetchDiscordProfile(
     return {
       ok: true,
       resolved: false,
-      profile: {
-        id: parsed.id,
-        username: null,
-        globalName: null,
-        avatarUrl: parsed.defaultAvatarUrl,
-        createdAt: parsed.createdAt,
-      },
+      profile: emptyDiscordProfile(parsed),
     };
   }
 
@@ -123,13 +150,7 @@ export async function fetchDiscordProfile(
           res.status === 404
             ? "Discord API reported user not found (404)."
             : `Discord API lookup returned HTTP ${res.status}.`,
-        profile: {
-          id: parsed.id,
-          username: null,
-          globalName: null,
-          avatarUrl: parsed.defaultAvatarUrl,
-          createdAt: parsed.createdAt,
-        },
+        profile: emptyDiscordProfile(parsed),
       };
     }
 
@@ -141,6 +162,12 @@ export async function fetchDiscordProfile(
     } else if (data.discriminator && data.discriminator !== "0") {
       const idx = Number(data.discriminator) % 5;
       avatarUrl = `https://cdn.discordapp.com/embed/avatars/${idx}.png`;
+    }
+
+    let bannerUrl: string | null = null;
+    if (data.banner) {
+      const ext = String(data.banner).startsWith("a_") ? "gif" : "png";
+      bannerUrl = `https://cdn.discordapp.com/banners/${parsed.id}/${data.banner}.${ext}?size=600`;
     }
 
     const username =
@@ -156,6 +183,10 @@ export async function fetchDiscordProfile(
         username,
         globalName: data.global_name || null,
         avatarUrl,
+        bannerUrl,
+        accentColor: formatAccentColor(data.banner_color, data.accent_color),
+        bio: data.bio?.trim() || null,
+        pronouns: data.pronouns?.trim() || null,
         createdAt: parsed.createdAt,
       },
     };
@@ -165,13 +196,7 @@ export async function fetchDiscordProfile(
       ok: true,
       resolved: false,
       lookupWarning: `Discord API lookup failed: ${msg}`,
-      profile: {
-        id: parsed.id,
-        username: null,
-        globalName: null,
-        avatarUrl: parsed.defaultAvatarUrl,
-        createdAt: parsed.createdAt,
-      },
+      profile: emptyDiscordProfile(parsed),
     };
   }
 }
