@@ -2689,6 +2689,42 @@ a {
   object-fit: cover;
 }
 
+/* Admin Controls */
+.btn-admin {
+  background: rgba(240, 178, 50, 0.12);
+  border-color: rgba(240, 178, 50, 0.45);
+  color: #ffd573;
+}
+
+.btn-admin:hover {
+  background: rgba(240, 178, 50, 0.22);
+  border-color: rgba(240, 178, 50, 0.8);
+  color: #ffe6a3;
+}
+
+.admin-modal-header {
+  background: linear-gradient(135deg, rgba(240, 178, 50, 0.1), transparent 70%);
+}
+
+.admin-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-only-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(240, 178, 50, 0.16);
+  border: 1px solid rgba(240, 178, 50, 0.5);
+  color: #ffd573;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
 /* Mobile Responsive */
 @media (max-width: 880px) {
   .auth-card {

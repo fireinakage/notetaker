@@ -38,6 +38,7 @@ export default defineConfig(({ isPreview }) => ({
       DISCORD_CLIENT_ID: bindings.secret(),
       DISCORD_CLIENT_SECRET: bindings.secret(),
       ENABLE_DEMO_LOGIN: bindings.text(nodeEnv.ENABLE_DEMO_LOGIN === "true" ? "true" : "false"),
+      ADMIN_GITHUB_USERS: bindings.text(nodeEnv.ADMIN_GITHUB_USERS?.trim() || "fireinakage"),
       ...(nodeEnv.BASE_URL ? { BASE_URL: bindings.text(nodeEnv.BASE_URL) } : {}),
     },
   },

@@ -74,15 +74,15 @@ export async function isGithubUserWhitelisted(
 }
 
 export async function isWhitelistAdmin(env: RuntimeEnv, user: AuthUser): Promise<boolean> {
-  if (user.githubId === "demo-user-1") {
-    return String(env.ENABLE_DEMO_LOGIN || "").toLowerCase() === "true";
-  }
-
   if (env.ADMIN_GITHUB_USERS?.trim()) {
     const admins = env.ADMIN_GITHUB_USERS.split(/[\s,]+/)
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
     return admins.includes(user.login.toLowerCase()) || admins.includes(user.githubId);
+  }
+
+  if (user.githubId === "demo-user-1") {
+    return false;
   }
 
   const firstWhitelist = await env.DB.prepare(

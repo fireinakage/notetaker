@@ -94,6 +94,9 @@
         <button id="open-activity-btn" type="button" class="btn btn-ghost btn-sm" title="All notes activity & global search">
           📰 All Notes
         </button>
+        <button id="open-admin-btn" type="button" class="btn btn-admin btn-sm hidden" title="Owner / Admin Controls">
+          🛡 Admin
+        </button>
         <button id="open-settings-btn" type="button" class="btn btn-ghost btn-sm" title="Manage folders, categories, templates, and backup">
           ⚙ Settings
         </button>
@@ -451,8 +454,25 @@
             </label>
           </div>
         </section>
+      </div>
+    </div>
+  </div>
 
-        <section id="settings-whitelist-section" class="settings-section hidden">
+  <!-- Admin Controls Modal (Owner / Admin Only) -->
+  <div id="admin-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title">
+    <div class="modal-card">
+      <header class="modal-header admin-modal-header">
+        <div>
+          <div class="admin-title-row">
+            <h2 id="admin-modal-title">🛡 Admin Controls</h2>
+            <span class="admin-only-badge">OWNER ONLY</span>
+          </div>
+          <p id="admin-modal-subtitle" class="modal-subtitle">Only administrators can view or manage workspace access. Regular whitelisted users do not have access.</p>
+        </div>
+        <button id="close-admin-btn" type="button" class="btn btn-ghost btn-sm" aria-label="Close admin controls">✕ Close</button>
+      </header>
+      <div class="modal-body">
+        <section id="settings-whitelist-section" class="settings-section admin-controls-section">
           <h3>Access Whitelist</h3>
           <p class="settings-help">Only GitHub usernames listed below can sign in. You can optionally bind a Discord User ID to verify their connected Discord account.</p>
 

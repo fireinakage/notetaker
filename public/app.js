@@ -64,6 +64,7 @@
     openJumpBtn: document.getElementById('open-jump-btn'),
     openRosterBtn: document.getElementById('open-roster-btn'),
     openActivityBtn: document.getElementById('open-activity-btn'),
+    openAdminBtn: document.getElementById('open-admin-btn'),
     openSettingsBtn: document.getElementById('open-settings-btn'),
     ghAvatar: document.getElementById('gh-avatar'),
     ghLogin: document.getElementById('gh-login'),
@@ -149,6 +150,9 @@
     newTemplateBody: document.getElementById('new-template-body'),
     settingsTemplatesList: document.getElementById('settings-templates-list'),
     importBackupInput: document.getElementById('import-backup-input'),
+    adminModal: document.getElementById('admin-modal'),
+    closeAdminBtn: document.getElementById('close-admin-btn'),
+    adminModalSubtitle: document.getElementById('admin-modal-subtitle'),
     settingsWhitelistSection: document.getElementById('settings-whitelist-section'),
     addWhitelistForm: document.getElementById('add-whitelist-form'),
     newWhitelistLogin: document.getElementById('new-whitelist-login'),
@@ -1544,6 +1548,7 @@
     const lookupConfigured = Boolean(state.me.config?.discordLookupConfigured);
     els.refreshDiscordBtn.classList.toggle('hidden', !lookupConfigured);
     els.openRosterBtn.classList.toggle('hidden', !state.me.discordConnection);
+    els.openAdminBtn.classList.toggle('hidden', !state.me.config?.canManageWhitelist);
     applySidebarDensity();
   }
 
@@ -3063,81 +3068,94 @@
         els.settingsTemplatesList.appendChild(card);
       }
     }
+  }
 
-    // Render Whitelist (Owner / Admin only)
+  function renderAdminModal() {
     const canManageWhitelist = Boolean(state.me?.config?.canManageWhitelist);
-    els.settingsWhitelistSection.classList.toggle('hidden', !canManageWhitelist);
-    if (canManageWhitelist) {
-      els.settingsWhitelistList.replaceChildren();
-      if (state.whitelistEntries.length === 0) {
-        const empty = document.createElement('p');
-        empty.className = 'settings-empty';
-        empty.textContent = 'No database whitelist entries yet. Add a GitHub username above.';
-        els.settingsWhitelistList.appendChild(empty);
-      } else {
-        const currentLogin = (state.me?.user?.login || '').toLowerCase();
-        for (const entry of state.whitelistEntries) {
-          const row = document.createElement('div');
-          row.className = 'settings-row';
+    if (!canManageWhitelist) return;
 
-          const loginSpan = document.createElement('span');
-          loginSpan.className = 'field-input';
-          loginSpan.style.display = 'inline-flex';
-          loginSpan.style.alignItems = 'center';
-          loginSpan.textContent = `@${entry.githubLogin}`;
+    els.adminModalSubtitle.textContent =
+      `Signed in as Admin @${state.me.user.login} · ${state.whitelistEntries.length} whitelisted ${state.whitelistEntries.length === 1 ? 'account' : 'accounts'}. Regular users cannot see Admin Controls.`;
 
-          const noteSpan = document.createElement('span');
-          noteSpan.className = 'settings-help';
-          noteSpan.style.margin = '0';
-          noteSpan.style.flex = '1';
-          const parts = [];
-          if (entry.discordUserId) parts.push(`Discord ID: ${entry.discordUserId}`);
-          if (entry.note) parts.push(entry.note);
-          else if (entry.addedBy) parts.push(`Added by @${entry.addedBy}`);
-          noteSpan.textContent = parts.join(' · ') || 'Allowed';
+    els.settingsWhitelistList.replaceChildren();
+    if (state.whitelistEntries.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'settings-empty';
+      empty.textContent = 'No database whitelist entries yet. Add a GitHub username above.';
+      els.settingsWhitelistList.appendChild(empty);
+    } else {
+      const currentLogin = (state.me?.user?.login || '').toLowerCase();
+      for (const entry of state.whitelistEntries) {
+        const row = document.createElement('div');
+        row.className = 'settings-row';
 
-          row.append(loginSpan, noteSpan);
+        const loginSpan = document.createElement('span');
+        loginSpan.className = 'field-input';
+        loginSpan.style.display = 'inline-flex';
+        loginSpan.style.alignItems = 'center';
+        loginSpan.textContent = `@${entry.githubLogin}`;
 
-          if (entry.githubLogin.toLowerCase() === currentLogin) {
-            const youPill = document.createElement('span');
-            youPill.className = 'count-pill';
-            youPill.textContent = 'You';
-            row.appendChild(youPill);
-          } else {
-            const rmBtn = document.createElement('button');
-            rmBtn.type = 'button';
-            rmBtn.className = 'btn btn-danger btn-xs';
-            rmBtn.textContent = 'Remove';
-            rmBtn.addEventListener('click', async () => {
-              const ok = await showConfirmModal({
-                title: 'Remove From Whitelist',
-                message: `Revoke sign-in access for @${entry.githubLogin}?`,
-                confirmLabel: 'Remove Access',
-              });
-              if (!ok) return;
-              try {
-                await api(`/api/whitelist/${entry.id}`, { method: 'DELETE' });
-                await syncAfterSettingsChange();
-                showToast(`Removed @${entry.githubLogin} from whitelist`);
-              } catch (err) {
-                showToast(err.message, true);
-              }
+        const noteSpan = document.createElement('span');
+        noteSpan.className = 'settings-help';
+        noteSpan.style.margin = '0';
+        noteSpan.style.flex = '1';
+        const parts = [];
+        if (entry.discordUserId) parts.push(`Discord ID: ${entry.discordUserId}`);
+        if (entry.note) parts.push(entry.note);
+        else if (entry.addedBy) parts.push(`Added by @${entry.addedBy}`);
+        noteSpan.textContent = parts.join(' · ') || 'Allowed';
+
+        row.append(loginSpan, noteSpan);
+
+        if (entry.githubLogin.toLowerCase() === currentLogin) {
+          const adminPill = document.createElement('span');
+          adminPill.className = 'admin-only-badge';
+          adminPill.textContent = 'ADMIN (YOU)';
+          row.appendChild(adminPill);
+        } else {
+          const rmBtn = document.createElement('button');
+          rmBtn.type = 'button';
+          rmBtn.className = 'btn btn-danger btn-xs';
+          rmBtn.textContent = 'Remove';
+          rmBtn.addEventListener('click', async () => {
+            const ok = await showConfirmModal({
+              title: 'Remove From Whitelist',
+              message: `Revoke sign-in access for @${entry.githubLogin}?`,
+              confirmLabel: 'Remove Access',
             });
-            row.appendChild(rmBtn);
-          }
-
-          els.settingsWhitelistList.appendChild(row);
+            if (!ok) return;
+            try {
+              await api(`/api/whitelist/${entry.id}`, { method: 'DELETE' });
+              await syncAfterSettingsChange();
+              showToast(`Removed @${entry.githubLogin} from whitelist`);
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
+          row.appendChild(rmBtn);
         }
-      }
 
-      if (state.whitelistEnvAllowed.length > 0) {
-        els.settingsWhitelistEnvNote.textContent =
-          `Always allowed via server config: ${state.whitelistEnvAllowed.map((u) => '@' + u).join(', ')}`;
-        els.settingsWhitelistEnvNote.classList.remove('hidden');
-      } else {
-        els.settingsWhitelistEnvNote.classList.add('hidden');
+        els.settingsWhitelistList.appendChild(row);
       }
     }
+
+    if (state.whitelistEnvAllowed.length > 0) {
+      els.settingsWhitelistEnvNote.textContent =
+        `Always allowed via server config: ${state.whitelistEnvAllowed.map((u) => '@' + u).join(', ')}`;
+      els.settingsWhitelistEnvNote.classList.remove('hidden');
+    } else {
+      els.settingsWhitelistEnvNote.classList.add('hidden');
+    }
+  }
+
+  function openAdminModal() {
+    if (!state.me?.config?.canManageWhitelist) return;
+    renderAdminModal();
+    els.adminModal.classList.remove('hidden');
+  }
+
+  function closeAdminModal() {
+    els.adminModal.classList.add('hidden');
   }
 
   function populateTemplateSelect() {
@@ -3821,6 +3839,9 @@
       await loadActivityFeed();
     }
     renderSettingsModal();
+    if (!els.adminModal.classList.contains('hidden')) {
+      renderAdminModal();
+    }
   }
 
   async function loadTargets() {
@@ -4108,6 +4129,7 @@
     setViewMode('detail');
     setMobileDetailOpen(false);
     closeSettingsModal();
+    closeAdminModal();
     closeJumpModal();
     closeCompareModal();
     closeRevisionsModal();
@@ -4227,6 +4249,12 @@
     if (e.target === els.revisionsModal) closeRevisionsModal();
   });
 
+  els.openAdminBtn.addEventListener('click', openAdminModal);
+  els.closeAdminBtn.addEventListener('click', closeAdminModal);
+  els.adminModal.addEventListener('click', (e) => {
+    if (e.target === els.adminModal) closeAdminModal();
+  });
+
   els.openSettingsBtn.addEventListener('click', () => openSettingsModal());
   els.quickNewFolderBtn.addEventListener('click', () => openSettingsModal('folder'));
   els.manageFoldersShortcut.addEventListener('click', () => openSettingsModal('folder'));
@@ -4305,6 +4333,10 @@
     }
     if (!els.rosterModal.classList.contains('hidden')) {
       closeRosterModal();
+      return;
+    }
+    if (!els.adminModal.classList.contains('hidden')) {
+      closeAdminModal();
       return;
     }
     if (!els.settingsModal.classList.contains('hidden')) {
