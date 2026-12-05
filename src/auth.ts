@@ -9,6 +9,7 @@ import {
 
 export const SESSION_COOKIE_NAME = "cordnotes_session";
 export const OAUTH_STATE_COOKIE_NAME = "cordnotes_oauth_state";
+export const DISCORD_OAUTH_STATE_COOKIE_NAME = "cordnotes_discord_oauth_state";
 const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
 const OAUTH_STATE_TTL_SECONDS = 10 * 60;
 
@@ -22,12 +23,86 @@ export interface AuthUser {
 
 export interface RuntimeEnv {
   DB: D1Database;
+  FILES?: R2Bucket;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   SESSION_SECRET?: string;
   DISCORD_BOT_TOKEN?: string;
+  DISCORD_CLIENT_ID?: string;
+  DISCORD_CLIENT_SECRET?: string;
   ENABLE_DEMO_LOGIN?: string;
+  ALLOWED_GITHUB_USERS?: string;
+  ADMIN_GITHUB_USERS?: string;
   BASE_URL?: string;
+}
+
+export function getEnvAllowedGithubUsers(env: RuntimeEnv): string[] {
+  if (!env.ALLOWED_GITHUB_USERS?.trim()) return [];
+  return env.ALLOWED_GITHUB_USERS.split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+export async function isGithubUserWhitelisted(
+  env: RuntimeEnv,
+  login: string,
+  githubId?: string,
+): Promise<boolean> {
+  if (
+    githubId === "demo-user-1" &&
+    String(env.ENABLE_DEMO_LOGIN || "").toLowerCase() === "true"
+  ) {
+    return true;
+  }
+
+  const normalizedLogin = login.trim().toLowerCase();
+  const normalizedId = (githubId || "").trim().toLowerCase();
+  const envAllowed = getEnvAllowedGithubUsers(env).map((entry) => entry.toLowerCase());
+  if (
+    envAllowed.includes(normalizedLogin) ||
+    (normalizedId && envAllowed.includes(normalizedId))
+  ) {
+    return true;
+  }
+
+  const row = await env.DB.prepare(
+    `SELECT 1 FROM whitelisted_users WHERE LOWER(github_login) = LOWER(?) LIMIT 1`,
+  )
+    .bind(login.trim())
+    .first();
+  return Boolean(row);
+}
+
+export async function isWhitelistAdmin(env: RuntimeEnv, user: AuthUser): Promise<boolean> {
+  if (user.githubId === "demo-user-1") {
+    return String(env.ENABLE_DEMO_LOGIN || "").toLowerCase() === "true";
+  }
+
+  if (env.ADMIN_GITHUB_USERS?.trim()) {
+    const admins = env.ADMIN_GITHUB_USERS.split(/[\s,]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    return admins.includes(user.login.toLowerCase()) || admins.includes(user.githubId);
+  }
+
+  const firstWhitelist = await env.DB.prepare(
+    `SELECT github_login FROM whitelisted_users ORDER BY id ASC LIMIT 1`,
+  ).first<{ github_login: string }>();
+
+  if (firstWhitelist) {
+    return firstWhitelist.github_login.toLowerCase() === user.login.toLowerCase();
+  }
+
+  const envAllowed = getEnvAllowedGithubUsers(env);
+  if (envAllowed.length > 0) {
+    return envAllowed[0].toLowerCase() === user.login.toLowerCase() || envAllowed[0] === user.githubId;
+  }
+
+  const firstUser = await env.DB.prepare(
+    `SELECT id FROM users WHERE github_id != 'demo-user-1' ORDER BY id ASC LIMIT 1`,
+  ).first<{ id: number }>();
+
+  return firstUser ? firstUser.id === user.id : false;
 }
 
 const encoder = new TextEncoder();
@@ -87,6 +162,10 @@ async function verifySignedState(value: string | undefined, secret: string): Pro
 
 export function isGithubOAuthConfigured(env: RuntimeEnv): boolean {
   return Boolean(env.GITHUB_CLIENT_ID?.trim() && env.GITHUB_CLIENT_SECRET?.trim());
+}
+
+export function isDiscordOAuthConfigured(env: RuntimeEnv): boolean {
+  return Boolean(env.DISCORD_CLIENT_ID?.trim() && env.DISCORD_CLIENT_SECRET?.trim());
 }
 
 function getSessionSecret(env: RuntimeEnv): string | null {
@@ -189,6 +268,12 @@ export async function getSessionUser(request: Request, env: RuntimeEnv): Promise
 
   if (!row) return null;
   if (Date.parse(row.expires_at) <= Date.now()) {
+    await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(tokenHash).run();
+    return null;
+  }
+
+  const whitelisted = await isGithubUserWhitelisted(env, row.github_login, row.github_id);
+  if (!whitelisted) {
     await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(tokenHash).run();
     return null;
   }
@@ -322,6 +407,14 @@ export async function handleAuthRoute(
         return redirectResponse("/?auth_error=invalid_github_profile", [clearStateCookie]);
       }
 
+      const whitelisted = await isGithubUserWhitelisted(env, profile.login, String(profile.id));
+      if (!whitelisted) {
+        return redirectResponse(
+          `/?auth_error=not_whitelisted&attempted_login=${encodeURIComponent(profile.login)}`,
+          [clearStateCookie],
+        );
+      }
+
       const user = await upsertGithubUser(env.DB, profile);
       const sessionToken = await createSession(env.DB, user.id);
 
@@ -333,7 +426,7 @@ export async function handleAuthRoute(
         maxAge: SESSION_TTL_SECONDS,
       });
 
-      return redirectResponse("/", [clearStateCookie, sessionCookie]);
+      return redirectResponse("/?auth_status=signed_in", [clearStateCookie, sessionCookie]);
     } catch {
       return redirectResponse("/?auth_error=oauth_exception", [clearStateCookie]);
     }
@@ -383,6 +476,222 @@ export async function handleAuthRoute(
     });
 
     return jsonResponse({ ok: true }, 200, { "Set-Cookie": clearSession });
+  }
+
+  // Discord Account Connect (for already signed-in users ONLY; NOT a sign-in method)
+  if (url.pathname === "/auth/discord/connect" && request.method === "GET") {
+    const user = await getSessionUser(request, env);
+    if (!user) {
+      return redirectResponse("/?auth_error=login_required_for_discord");
+    }
+    if (!isDiscordOAuthConfigured(env)) {
+      return redirectResponse("/?discord_error=discord_oauth_not_configured");
+    }
+    const secret = getSessionSecret(env);
+    if (!secret) {
+      return redirectResponse("/?discord_error=missing_session_secret");
+    }
+
+    const nonce = randomHex(24);
+    const signedState = await signState(`${nonce}:${user.id}`, secret);
+    const stateCookie = serializeCookie(DISCORD_OAUTH_STATE_COOKIE_NAME, signedState, {
+      httpOnly: true,
+      sameSite: "Lax",
+      secure,
+      path: "/",
+      maxAge: OAUTH_STATE_TTL_SECONDS,
+    });
+
+    const params = new URLSearchParams({
+      client_id: env.DISCORD_CLIENT_ID!.trim(),
+      response_type: "code",
+      redirect_uri: `${baseUrl}/auth/discord/callback`,
+      scope: "identify guilds",
+      state: nonce,
+    });
+
+    return redirectResponse(`https://discord.com/oauth2/authorize?${params.toString()}`, [
+      stateCookie,
+    ]);
+  }
+
+  if (url.pathname === "/auth/discord/callback" && request.method === "GET") {
+    const clearDiscordStateCookie = serializeCookie(DISCORD_OAUTH_STATE_COOKIE_NAME, "", {
+      httpOnly: true,
+      sameSite: "Lax",
+      secure,
+      path: "/",
+      maxAge: 0,
+    });
+
+    const user = await getSessionUser(request, env);
+    if (!user) {
+      return redirectResponse("/?auth_error=login_required_for_discord", [clearDiscordStateCookie]);
+    }
+    if (!isDiscordOAuthConfigured(env)) {
+      return redirectResponse("/?discord_error=discord_oauth_not_configured", [
+        clearDiscordStateCookie,
+      ]);
+    }
+    const secret = getSessionSecret(env);
+    if (!secret) {
+      return redirectResponse("/?discord_error=missing_session_secret", [clearDiscordStateCookie]);
+    }
+
+    const oauthError = url.searchParams.get("error");
+    if (oauthError) {
+      return redirectResponse(`/?discord_error=${encodeURIComponent(oauthError)}`, [
+        clearDiscordStateCookie,
+      ]);
+    }
+
+    const code = url.searchParams.get("code");
+    const stateParam = url.searchParams.get("state") || "";
+    const cookies = parseCookies(request.headers.get("cookie"));
+    const stateCookie = cookies[DISCORD_OAUTH_STATE_COOKIE_NAME];
+    const verifiedPayload = await verifySignedState(stateCookie, secret);
+    const colonIdx = verifiedPayload ? verifiedPayload.indexOf(":") : -1;
+    const expectedNonce = colonIdx > 0 ? verifiedPayload!.slice(0, colonIdx) : null;
+    const expectedUserId = colonIdx > 0 ? verifiedPayload!.slice(colonIdx + 1) : null;
+
+    if (
+      !expectedNonce ||
+      expectedUserId !== String(user.id) ||
+      !(await timingSafeEqualStrings(stateParam, expectedNonce))
+    ) {
+      return redirectResponse("/?discord_error=invalid_state", [clearDiscordStateCookie]);
+    }
+    if (!code) {
+      return redirectResponse("/?discord_error=missing_code", [clearDiscordStateCookie]);
+    }
+
+    try {
+      const formBody = new URLSearchParams({
+        client_id: env.DISCORD_CLIENT_ID!.trim(),
+        client_secret: env.DISCORD_CLIENT_SECRET!.trim(),
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: `${baseUrl}/auth/discord/callback`,
+      });
+      const tokenRes = await fetchImpl("https://discord.com/api/v10/oauth2/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: formBody.toString(),
+      });
+      if (!tokenRes.ok) {
+        return redirectResponse("/?discord_error=token_exchange_failed", [
+          clearDiscordStateCookie,
+        ]);
+      }
+
+      const tokenData = (await tokenRes.json()) as { access_token?: string };
+      if (!tokenData.access_token) {
+        return redirectResponse("/?discord_error=no_access_token", [clearDiscordStateCookie]);
+      }
+
+      const authHeaders = {
+        Authorization: `Bearer ${tokenData.access_token}`,
+        "User-Agent": "CordNotes-Cloudflare-Worker",
+      };
+      const [meRes, guildsRes] = await Promise.all([
+        fetchImpl("https://discord.com/api/v10/users/@me", { headers: authHeaders }),
+        fetchImpl("https://discord.com/api/v10/users/@me/guilds", { headers: authHeaders }),
+      ]);
+
+      if (!meRes.ok) {
+        return redirectResponse("/?discord_error=discord_profile_failed", [
+          clearDiscordStateCookie,
+        ]);
+      }
+
+      const mePayload = (await meRes.json()) as {
+        id?: string;
+        username?: string;
+        global_name?: string | null;
+        avatar?: string | null;
+      };
+      if (!mePayload?.id || !mePayload?.username) {
+        return redirectResponse("/?discord_error=invalid_discord_profile", [
+          clearDiscordStateCookie,
+        ]);
+      }
+
+      // If admin bound a specific Discord User ID to this user's whitelist entry, verify match
+      const wlRow = await env.DB.prepare(
+        `SELECT discord_user_id FROM whitelisted_users WHERE LOWER(github_login) = LOWER(?) LIMIT 1`,
+      )
+        .bind(user.login)
+        .first<{ discord_user_id: string }>();
+      if (
+        wlRow &&
+        wlRow.discord_user_id?.trim() &&
+        wlRow.discord_user_id.trim() !== mePayload.id
+      ) {
+        return redirectResponse("/?discord_error=discord_id_mismatch", [
+          clearDiscordStateCookie,
+        ]);
+      }
+
+      let guilds: Array<{ id: string; name: string; iconUrl: string | null }> = [];
+      if (guildsRes.ok) {
+        const rawGuilds = (await guildsRes.json()) as Array<{
+          id?: string;
+          name?: string;
+          icon?: string | null;
+        }>;
+        if (Array.isArray(rawGuilds)) {
+          guilds = rawGuilds
+            .filter((g) => g?.id && g?.name)
+            .slice(0, 200)
+            .map((g) => ({
+              id: String(g.id),
+              name: String(g.name),
+              iconUrl: g.icon
+                ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png?size=64`
+                : null,
+            }));
+        }
+      }
+
+      const avatarUrl = mePayload.avatar
+        ? `https://cdn.discordapp.com/avatars/${mePayload.id}/${mePayload.avatar}.${
+            mePayload.avatar.startsWith("a_") ? "gif" : "png"
+          }?size=128`
+        : null;
+
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO discord_connections (
+           user_id, discord_user_id, discord_username, discord_global_name,
+           discord_avatar_url, access_token, guilds_json, connected_at, updated_at
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           discord_user_id = excluded.discord_user_id,
+           discord_username = excluded.discord_username,
+           discord_global_name = excluded.discord_global_name,
+           discord_avatar_url = excluded.discord_avatar_url,
+           access_token = excluded.access_token,
+           guilds_json = excluded.guilds_json,
+           updated_at = excluded.updated_at`,
+      )
+        .bind(
+          user.id,
+          mePayload.id,
+          mePayload.username,
+          mePayload.global_name ?? null,
+          avatarUrl,
+          tokenData.access_token,
+          JSON.stringify(guilds),
+          now,
+          now,
+        )
+        .run();
+
+      return redirectResponse("/?discord_status=connected", [clearDiscordStateCookie]);
+    } catch {
+      return redirectResponse("/?discord_error=oauth_exception", [clearDiscordStateCookie]);
+    }
   }
 
   return null;

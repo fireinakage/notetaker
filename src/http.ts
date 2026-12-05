@@ -76,9 +76,10 @@ export function serializeCookie(
 
 export async function readJsonBody<T = Record<string, unknown>>(
   request: Request,
+  maxBytes = 262_144,
 ): Promise<{ ok: true; data: T } | { ok: false; response: Response }> {
   const contentLength = request.headers.get("content-length");
-  if (contentLength && Number.parseInt(contentLength, 10) > 262_144) {
+  if (contentLength && Number.parseInt(contentLength, 10) > maxBytes) {
     return { ok: false, response: jsonResponse({ error: "Request body too large." }, 413) };
   }
 

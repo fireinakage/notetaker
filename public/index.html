@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0e1017" />
   <title>CordNotes — Discord User Notes</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -16,10 +19,11 @@
       </div>
       <h1>Notes on Discord users, tied to your GitHub</h1>
       <p class="auth-subtitle">
-        Look up any Discord User ID, automatically decode account age (and profile info when a bot token is set), and keep private, organized, searchable notes.
+        Look up any Discord User ID, automatically decode account age and profile information, and keep private, organized, searchable notes. Access is restricted to whitelisted accounts.
       </p>
 
       <div id="auth-error-banner" class="alert alert-error hidden"></div>
+      <div id="auth-info-banner" class="alert alert-info hidden"></div>
 
       <div class="auth-actions">
         <a id="github-login-btn" href="/auth/github" class="btn btn-github">
@@ -33,6 +37,23 @@
           Sign in with Local Demo Account
         </button>
       </div>
+    </div>
+  </main>
+
+  <!-- Redirecting View -->
+  <main id="redirect-view" class="auth-view hidden" role="status" aria-live="polite">
+    <div class="auth-card redirect-card">
+      <div class="brand-badge">
+        <span class="brand-icon" aria-hidden="true">💬</span>
+        <span>CordNotes</span>
+      </div>
+      <div class="redirect-spinner" aria-hidden="true"></div>
+      <h1 id="redirect-title">Redirecting...</h1>
+      <p id="redirect-subtitle" class="auth-subtitle">Please wait a moment.</p>
+      <div class="redirect-progress">
+        <div class="redirect-progress-bar"></div>
+      </div>
+      <a id="redirect-fallback-link" href="/" class="btn btn-ghost btn-sm hidden">Continue manually →</a>
     </div>
   </main>
 
@@ -61,7 +82,21 @@
       </form>
 
       <div class="topbar-right">
-        <a href="/api/export" class="btn btn-ghost btn-sm" title="Download all notes as JSON">Export JSON</a>
+        <button id="install-app-btn" type="button" class="btn btn-ghost btn-sm hidden" title="Install CordNotes app">
+          📲 Install
+        </button>
+        <button id="open-jump-btn" type="button" class="btn btn-ghost btn-sm" title="Quick jump to user (Ctrl+K)">
+          ⌘ Jump
+        </button>
+        <button id="open-roster-btn" type="button" class="btn btn-ghost btn-sm hidden" title="Import users from shared Discord servers">
+          👥 Servers
+        </button>
+        <button id="open-activity-btn" type="button" class="btn btn-ghost btn-sm" title="All notes activity & global search">
+          📰 All Notes
+        </button>
+        <button id="open-settings-btn" type="button" class="btn btn-ghost btn-sm" title="Manage folders, categories, templates, and backup">
+          ⚙ Settings
+        </button>
         <div class="user-pill">
           <img id="gh-avatar" class="gh-avatar" src="" alt="" referrerpolicy="no-referrer" />
           <span id="gh-login" class="gh-login"></span>
@@ -78,13 +113,28 @@
             id="search-input"
             type="search"
             class="search-input"
-            placeholder="Search IDs, names, bios, tags, notes..."
+            placeholder="Search IDs, names, folders, notes..."
             aria-label="Search tracked Discord users and notes"
           />
-          <div id="tag-filters" class="tag-filters"></div>
+          <div class="sidebar-folders-header">
+            <span class="sidebar-folders-title">Folders</span>
+            <button id="quick-new-folder-btn" type="button" class="btn-link-sm">+ New Folder</button>
+          </div>
+          <div id="folder-filters" class="folder-filters"></div>
         </div>
 
-        <div id="targets-count" class="sidebar-meta">0 users</div>
+        <div class="sidebar-meta-row">
+          <div id="targets-count" class="sidebar-meta">0 users</div>
+          <button
+            id="sidebar-density-toggle"
+            type="button"
+            class="btn btn-ghost btn-xs"
+            aria-pressed="false"
+            title="Toggle compact user list"
+          >
+            Compact
+          </button>
+        </div>
         <div id="targets-list" class="targets-list"></div>
       </aside>
 
@@ -101,6 +151,41 @@
           </div>
         </div>
 
+        <div id="activity-view" class="activity-view hidden">
+          <div class="mobile-detail-bar">
+            <button id="mobile-activity-back-btn" type="button" class="btn btn-ghost btn-sm">← All Users</button>
+            <span class="mobile-bar-title">All Notes Activity</span>
+          </div>
+
+          <header class="activity-header">
+            <div>
+              <h2>All Notes &amp; Global Search</h2>
+              <p class="activity-subtitle">Search or browse recent notes across every tracked Discord user.</p>
+            </div>
+            <div class="activity-controls">
+              <input
+                id="activity-search-input"
+                type="search"
+                class="search-input activity-search-input"
+                placeholder="Search across all notes, categories, users..."
+                aria-label="Search across all notes"
+              />
+              <button
+                id="activity-include-archived"
+                type="button"
+                class="btn btn-ghost btn-sm archive-toggle-btn"
+                aria-pressed="false"
+                title="Show or hide archived notes in global search"
+              >
+                <span class="toggle-state-pill">OFF</span>
+                <span>Include archived</span>
+              </button>
+            </div>
+          </header>
+
+          <div id="activity-list" class="activity-list"></div>
+        </div>
+
         <div id="target-detail" class="target-detail hidden">
           <div class="mobile-detail-bar">
             <button id="mobile-back-btn" type="button" class="btn btn-ghost btn-sm">← All Users</button>
@@ -111,6 +196,7 @@
             <div id="detail-banner" class="profile-banner">
               <div class="profile-banner-actions">
                 <button id="pin-target-btn" type="button" class="btn btn-banner btn-sm">Pin User</button>
+                <button id="compare-target-btn" type="button" class="btn btn-banner btn-sm" title="Compare side-by-side or merge with another tracked user">Compare / Merge</button>
                 <button id="refresh-discord-btn" type="button" class="btn btn-banner btn-sm hidden">Refresh Discord</button>
                 <button id="delete-target-btn" type="button" class="btn btn-danger btn-sm">Delete</button>
               </div>
@@ -133,16 +219,29 @@
                   <span id="detail-username" class="discord-handle"></span>
                   <button id="copy-id-btn" type="button" class="id-chip" title="Click to copy Discord User ID">
                     <span id="detail-discord-id"></span>
-                    <span class="copy-hint">Copy</span>
+                    <span class="copy-hint">Copy ID</span>
+                  </button>
+                  <button id="copy-mention-btn" type="button" class="id-chip" title="Copy Discord mention (<@ID>)">
+                    <span class="copy-hint">Copy &lt;@ID&gt;</span>
                   </button>
                   <span id="detail-created-at" class="created-chip"></span>
                 </div>
+                <div id="detail-mutual-guilds" class="mutual-guilds-row hidden"></div>
+              </div>
 
-                <p id="detail-bio-display" class="profile-bio-text hidden"></p>
+              <div class="folder-assign-row">
+                <label class="folder-assign-label" for="detail-folder-select">
+                  <span id="detail-folder-dot" class="color-dot hidden"></span>
+                  <span>Folder</span>
+                </label>
+                <select id="detail-folder-select" class="folder-select" aria-label="Assign user folder">
+                  <option value="">No Folder</option>
+                </select>
+                <button id="manage-folders-shortcut" type="button" class="btn btn-ghost btn-xs">Manage Folders</button>
               </div>
 
               <details id="profile-edit-details" class="profile-edit-panel">
-                <summary class="profile-edit-summary">Edit Nickname, Pronouns &amp; Bio</summary>
+                <summary class="profile-edit-summary">Edit Nickname &amp; Pronouns</summary>
                 <div class="profile-edit-grid">
                   <label class="field-group">
                     <span>Custom Nickname / Alias</span>
@@ -155,7 +254,7 @@
                     />
                   </label>
                   <label class="field-group">
-                    <span>Pronouns</span>
+                    <span>Pronouns <small class="field-hint">(saved privately here)</small></span>
                     <input
                       id="detail-pronouns-input"
                       type="text"
@@ -164,28 +263,16 @@
                       placeholder="e.g. they/them, she/her"
                     />
                   </label>
-                  <label class="field-group field-full">
-                    <span>Bio / About Me <small class="field-hint">(Discord's Bot API does not expose user bios or pronouns, so you can save them here)</small></span>
-                    <textarea
-                      id="detail-bio-input"
-                      class="field-textarea"
-                      rows="2"
-                      maxlength="500"
-                      placeholder="Paste or write their Discord bio..."
-                    ></textarea>
-                  </label>
                 </div>
                 <div class="profile-edit-footer">
                   <button id="save-profile-btn" type="button" class="btn btn-primary btn-sm">Save Profile Details</button>
                 </div>
               </details>
 
-              <div class="tags-row">
-                <div id="detail-tags" class="tags-list"></div>
-                <form id="add-tag-form" class="add-tag-form">
-                  <input id="new-tag-input" type="text" maxlength="32" placeholder="+ tag" aria-label="Add tag" />
-                </form>
-              </div>
+              <details id="profile-history-details" class="profile-edit-panel hidden">
+                <summary id="profile-history-summary" class="profile-edit-summary">Profile Change History</summary>
+                <div id="profile-history-list" class="profile-history-list"></div>
+              </details>
             </div>
           </header>
 
@@ -198,33 +285,44 @@
               role="textbox"
               aria-multiline="true"
               aria-label="New note"
-              data-placeholder="Write a note on this Discord user... (Ctrl+Enter to save)"
+              data-placeholder="Write a note on this Discord user... (Tab indents lists, Ctrl+Enter saves)"
             ></div>
+            <div id="composer-files-list" class="attachments-strip hidden"></div>
             <div class="composer-footer">
               <div class="composer-options">
-                <label class="category-picker">
+                <label class="attach-file-btn" title="Attach images or files (max 10 MB each)">
+                  <span>📎 Attach Files</span>
+                  <input id="note-files-input" type="file" multiple class="hidden-file-input" />
+                </label>
+
+                <label class="category-picker" for="note-category-select">
+                  <span id="composer-category-dot" class="color-dot hidden"></span>
                   <span>Category</span>
-                  <input
-                    id="note-category-input"
-                    type="text"
-                    maxlength="40"
-                    list="note-category-suggestions"
-                    placeholder="e.g. General, VC, Trades"
-                    aria-label="Note category"
-                  />
-                  <datalist id="note-category-suggestions">
-                    <option value="General"></option>
-                    <option value="Context"></option>
-                    <option value="VC / Chat"></option>
-                    <option value="Trades"></option>
-                    <option value="Moderation"></option>
-                    <option value="Reminder"></option>
-                  </datalist>
+                  <select id="note-category-select" class="category-select" aria-label="Note category">
+                    <option value="">None</option>
+                  </select>
                 </label>
-                <label class="checkbox-label">
-                  <input id="note-pin-checkbox" type="checkbox" />
-                  <span>Pin to top</span>
+
+                <label class="category-picker" for="composer-template-select">
+                  <span>Template</span>
+                  <select id="composer-template-select" class="category-select" aria-label="Insert note template">
+                    <option value="">Insert template...</option>
+                  </select>
                 </label>
+
+                <button
+                  id="note-pin-toggle"
+                  type="button"
+                  class="pin-toggle-btn"
+                  aria-pressed="false"
+                  title="Pin this note to the top"
+                >
+                  <svg class="pin-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 17v5" />
+                    <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+                  </svg>
+                  <span id="note-pin-label">Pin to top</span>
+                </button>
               </div>
               <button type="submit" class="btn btn-primary">Add Note</button>
             </div>
@@ -262,6 +360,246 @@
           </section>
         </div>
       </section>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="modal-card">
+      <header class="modal-header">
+        <div>
+          <h2 id="settings-modal-title">Workspace Settings</h2>
+          <p class="modal-subtitle">Customize note categories, category colors, and user folders.</p>
+        </div>
+        <button id="close-settings-btn" type="button" class="btn btn-ghost btn-sm" aria-label="Close settings">✕ Close</button>
+      </header>
+
+      <div class="modal-body">
+        <section class="settings-section">
+          <h3>Appearance &amp; Themes</h3>
+          <p class="settings-help">Choose a workspace theme or pick your own accent color.</p>
+          <div id="settings-themes-grid" class="themes-grid"></div>
+          <div class="theme-accent-row">
+            <label class="theme-accent-label" for="custom-accent-input">
+              <span>Custom Accent Color</span>
+              <input id="custom-accent-input" type="color" class="settings-color-input" value="#5865f2" aria-label="Custom accent color" />
+            </label>
+            <button id="reset-accent-btn" type="button" class="btn btn-ghost btn-xs">Reset Accent</button>
+          </div>
+        </section>
+
+        <section id="settings-discord-section" class="settings-section">
+          <h3>Connected Discord Account</h3>
+          <p class="settings-help">Optionally link your Discord account (not used as a sign-in method) to browse shared Discord servers and view mutual servers on profiles.</p>
+          <div id="settings-discord-status" class="discord-connect-box"></div>
+        </section>
+
+        <section class="settings-section">
+          <h3>Note Categories</h3>
+          <p class="settings-help">Categories appear in the note dropdown and color-code your note badges.</p>
+
+          <form id="add-category-form" class="settings-add-form">
+            <input id="new-category-color" type="color" class="settings-color-input" value="#748ffc" aria-label="New category color" />
+            <input id="new-category-name" type="text" class="field-input" maxlength="40" placeholder="New category name..." required />
+            <button type="submit" class="btn btn-primary btn-sm">Add Category</button>
+          </form>
+
+          <div id="settings-categories-list" class="settings-list"></div>
+        </section>
+
+        <section class="settings-section">
+          <h3>User Folders</h3>
+          <p class="settings-help">Organize Discord users into folders in the sidebar.</p>
+
+          <form id="add-folder-form" class="settings-add-form">
+            <input id="new-folder-color" type="color" class="settings-color-input" value="#5865f2" aria-label="New folder color" />
+            <input id="new-folder-name" type="text" class="field-input" maxlength="40" placeholder="New folder name..." required />
+            <button type="submit" class="btn btn-primary btn-sm">Add Folder</button>
+          </form>
+
+          <div id="settings-folders-list" class="settings-list"></div>
+        </section>
+
+        <section class="settings-section">
+          <h3>Note Templates</h3>
+          <p class="settings-help">Save reusable note structures that can be inserted with one click.</p>
+
+          <form id="add-template-form" class="template-add-form">
+            <div class="template-form-row">
+              <input id="new-template-name" type="text" class="field-input" maxlength="50" placeholder="Template name..." required />
+              <select id="new-template-category" class="category-select" aria-label="Default category for template">
+                <option value="">No Category</option>
+              </select>
+            </div>
+            <textarea id="new-template-body" class="field-textarea" rows="3" maxlength="5000" placeholder="Template body (lines or bullets)..." required></textarea>
+            <div class="template-form-footer">
+              <button type="submit" class="btn btn-primary btn-sm">Add Template</button>
+            </div>
+          </form>
+
+          <div id="settings-templates-list" class="settings-list"></div>
+        </section>
+
+        <section class="settings-section">
+          <h3>Data Backup (Export &amp; Import)</h3>
+          <p class="settings-help">Export all tracked users, folders, categories, templates, and notes as JSON, or restore from a backup file.</p>
+          <div class="backup-actions">
+            <a href="/api/export" class="btn btn-secondary btn-sm">⬇ Export JSON Backup</a>
+            <label class="btn btn-primary btn-sm backup-import-label">
+              <span>⬆ Import JSON Backup</span>
+              <input id="import-backup-input" type="file" accept=".json,application/json" class="hidden-file-input" />
+            </label>
+          </div>
+        </section>
+
+        <section id="settings-whitelist-section" class="settings-section hidden">
+          <h3>Access Whitelist</h3>
+          <p class="settings-help">Only GitHub usernames listed below can sign in. You can optionally bind a Discord User ID to verify their connected Discord account.</p>
+
+          <form id="add-whitelist-form" class="settings-add-form">
+            <input id="new-whitelist-login" type="text" class="field-input" maxlength="39" placeholder="GitHub username (e.g. octocat)" required />
+            <input id="new-whitelist-discord-id" type="text" inputmode="numeric" class="field-input" maxlength="22" placeholder="Optional Discord ID..." />
+            <input id="new-whitelist-note" type="text" class="field-input" maxlength="120" placeholder="Optional note..." />
+            <button type="submit" class="btn btn-primary btn-sm">Whitelist User</button>
+          </form>
+
+          <div id="settings-whitelist-list" class="settings-list"></div>
+          <p id="settings-whitelist-env-note" class="settings-help hidden"></p>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick Jump Palette Modal (Ctrl+K) -->
+  <div id="jump-modal" class="modal-backdrop modal-top hidden" role="dialog" aria-modal="true" aria-labelledby="jump-modal-title">
+    <div class="modal-card modal-card-sm">
+      <header class="modal-header">
+        <div>
+          <h2 id="jump-modal-title">Quick Jump to User</h2>
+          <p class="modal-subtitle">Type a name, @username, ID, or folder. Press Enter to open.</p>
+        </div>
+        <button id="jump-close-btn" type="button" class="btn btn-ghost btn-xs" aria-label="Close">✕</button>
+      </header>
+      <div class="modal-body jump-modal-body">
+        <input id="jump-search-input" type="search" class="search-input" placeholder="Search users..." autocomplete="off" />
+        <div id="jump-results-list" class="jump-results-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Discord Server Roster Modal -->
+  <div id="roster-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="roster-modal-title">
+    <div class="modal-card">
+      <header class="modal-header">
+        <div>
+          <h2 id="roster-modal-title">Discord Server Members</h2>
+          <p class="modal-subtitle">Select a shared server to view members and add them with one click.</p>
+        </div>
+        <button id="roster-close-btn" type="button" class="btn btn-ghost btn-xs" aria-label="Close">✕</button>
+      </header>
+      <div class="modal-body compare-modal-body">
+        <div class="compare-controls">
+          <label class="category-picker">
+            <span>Server</span>
+            <select id="roster-guild-select" class="folder-select" aria-label="Select Discord server"></select>
+          </label>
+          <input id="roster-search-input" type="search" class="search-input" placeholder="Filter server members..." />
+        </div>
+        <div id="roster-members-list" class="settings-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Compare / Merge Users Modal -->
+  <div id="compare-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="compare-modal-title">
+    <div class="modal-card modal-card-lg">
+      <header class="modal-header">
+        <div>
+          <h2 id="compare-modal-title">Compare &amp; Merge Users</h2>
+          <p class="modal-subtitle">Inspect two tracked profiles side-by-side or merge duplicate accounts into one.</p>
+        </div>
+        <button id="compare-close-btn" type="button" class="btn btn-ghost btn-sm" aria-label="Close compare modal">✕ Close</button>
+      </header>
+      <div class="modal-body compare-modal-body">
+        <div class="compare-controls">
+          <label class="category-picker">
+            <span>Primary (Keep)</span>
+            <select id="compare-left-select" class="compare-select" aria-label="Primary user to keep"></select>
+          </label>
+          <button id="compare-swap-btn" type="button" class="btn btn-ghost btn-sm" title="Swap left and right users">⇄ Swap</button>
+          <label class="category-picker">
+            <span>Secondary</span>
+            <select id="compare-right-select" class="compare-select" aria-label="Secondary user to compare"></select>
+          </label>
+        </div>
+        <div id="compare-delta-banner" class="compare-delta-banner hidden"></div>
+        <div id="compare-grid" class="compare-grid"></div>
+        <div class="compare-footer">
+          <span id="compare-merge-hint" class="settings-help">Merging moves all notes, attachments, and history from Secondary into Primary, then removes Secondary.</span>
+          <button id="compare-merge-btn" type="button" class="btn btn-danger btn-sm">Merge Secondary → Primary</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Note Revisions Modal -->
+  <div id="revisions-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="revisions-modal-title">
+    <div class="modal-card">
+      <header class="modal-header">
+        <div>
+          <h2 id="revisions-modal-title">Note Revision History</h2>
+          <p class="modal-subtitle">Browse earlier saved versions of this note and restore any version.</p>
+        </div>
+        <button id="revisions-close-btn" type="button" class="btn btn-ghost btn-sm" aria-label="Close revisions">✕ Close</button>
+      </header>
+      <div class="modal-body">
+        <div id="revisions-list" class="revisions-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirm Modal -->
+  <div id="confirm-modal" class="modal-backdrop modal-top hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <div class="modal-card modal-card-sm">
+      <header class="modal-header">
+        <div>
+          <h2 id="confirm-modal-title">Confirm Action</h2>
+        </div>
+        <button id="confirm-close-btn" type="button" class="btn btn-ghost btn-xs" aria-label="Close">✕</button>
+      </header>
+      <div class="modal-body confirm-modal-body">
+        <p id="confirm-modal-message" class="confirm-message"></p>
+        <div class="confirm-actions">
+          <button id="confirm-cancel-btn" type="button" class="btn btn-ghost btn-sm">Cancel</button>
+          <button id="confirm-ok-btn" type="button" class="btn btn-danger btn-sm">Delete</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Insert Link Modal -->
+  <div id="link-modal" class="modal-backdrop modal-top hidden" role="dialog" aria-modal="true" aria-labelledby="link-modal-title">
+    <div class="modal-card modal-card-sm">
+      <header class="modal-header">
+        <div>
+          <h2 id="link-modal-title">Insert Hyperlink</h2>
+        </div>
+        <button id="link-close-btn" type="button" class="btn btn-ghost btn-xs" aria-label="Close">✕</button>
+      </header>
+      <form id="link-modal-form" class="modal-body confirm-modal-body">
+        <label class="field-group">
+          <span>URL</span>
+          <input id="link-url-input" type="text" class="field-input" placeholder="https://example.com" required />
+        </label>
+        <label id="link-text-group" class="field-group">
+          <span>Link Text (optional)</span>
+          <input id="link-text-input" type="text" class="field-input" placeholder="Display text..." />
+        </label>
+        <div class="confirm-actions">
+          <button id="link-cancel-btn" type="button" class="btn btn-ghost btn-sm">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm">Insert Link</button>
+        </div>
+      </form>
     </div>
   </div>
 

@@ -16,6 +16,7 @@ const ALLOWED_TAGS = new Set([
   "a",
   "span",
   "code",
+  "pre",
   "blockquote",
 ]);
 
@@ -198,6 +199,14 @@ export function sanitizeNoteHtml(rawHtml: unknown): string {
       }
     }
 
+    if (normalizedName === "ul" && attrs["data-checklist"] === "true") {
+      safeAttrs.push('data-checklist="true"');
+    }
+
+    if (normalizedName === "li" && (attrs["data-checked"] === "true" || attrs["data-checked"] === "false")) {
+      safeAttrs.push(`data-checked="${attrs["data-checked"]}"`);
+    }
+
     const safeColor =
       extractColorStyle(attrs.style) || (rawName === "font" ? sanitizeColor(attrs.color) : null);
     if (safeColor) {
@@ -227,7 +236,7 @@ export function htmlToPlainText(html: string): string {
   if (!html) return "";
   const withNewlines = html
     .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|li|blockquote)>/gi, "\n")
+    .replace(/<\/(p|div|li|blockquote|pre)>/gi, "\n")
     .replace(/<[^>]*>/g, "");
   return decodeBasicEntities(withNewlines)
     .replace(/\r\n/g, "\n")
