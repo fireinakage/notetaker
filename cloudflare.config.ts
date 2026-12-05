@@ -31,6 +31,7 @@ export default defineConfig(({ isPreview }) => ({
       GITHUB_CLIENT_ID: bindings.secret(),
       GITHUB_CLIENT_SECRET: bindings.secret(),
       SESSION_SECRET: bindings.secret(),
+      DISCORD_BOT_TOKEN: bindings.secret(),
       ENABLE_DEMO_LOGIN: bindings.text(nodeEnv.ENABLE_DEMO_LOGIN === "true" ? "true" : "false"),
       ...(nodeEnv.BASE_URL ? { BASE_URL: bindings.text(nodeEnv.BASE_URL) } : {}),
     },
