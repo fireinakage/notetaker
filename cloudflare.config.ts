@@ -4,7 +4,7 @@ import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 const nodeEnv =
   (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
     ?.env ?? {};
-const customDomain = nodeEnv.CUSTOM_DOMAIN?.trim();
+const customDomain = nodeEnv.CUSTOM_DOMAIN?.trim() || "cordnotes.fireinakage.com";
 
 export default defineConfig(({ isPreview }) => ({
   worker: {
@@ -26,7 +26,7 @@ export default defineConfig(({ isPreview }) => ({
     env: {
       DB: bindings.d1({
         name: "cordnotes-db",
-        ...(nodeEnv.D1_DATABASE_ID ? { id: nodeEnv.D1_DATABASE_ID } : {}),
+        id: nodeEnv.D1_DATABASE_ID || "6e02cca3-7275-4714-96c6-44ce1a73b301",
       }),
       GITHUB_CLIENT_ID: bindings.secret(),
       GITHUB_CLIENT_SECRET: bindings.secret(),
